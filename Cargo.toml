@@ -1,0 +1,40 @@
+[package]
+name = "yazio-exporter"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Export your YAZIO food diary to CSV from the command line."
+authors = ["Izuna Seikatsu <izuna.seikatsu@ccbluex.net>"]
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/1zun4/yazio-exporter"
+homepage = "https://github.com/1zun4/yazio-exporter"
+keywords = ["yazio", "nutrition", "csv", "export", "health"]
+categories = ["command-line-utilities"]
+exclude = [".env", ".github/"]
+
+[[bin]]
+name = "yazio-exporter"
+path = "src/main.rs"
+
+[lib]
+name = "yazio_exporter"
+path = "src/lib.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+csv = "1"
+futures = "0.3"
+indicatif = "0.17"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"
