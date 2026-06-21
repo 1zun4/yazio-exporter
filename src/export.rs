@@ -4,6 +4,7 @@ use crate::model::{
     ConsumedItems, ConsumedProduct, DailyNutrients, Exercises, Nutrients, Product, RecipePortion,
     SimpleProduct, Water,
 };
+use clap::ValueEnum;
 use futures::stream::{self, StreamExt};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -12,10 +13,36 @@ use std::path::Path;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime};
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    Csv,
+    Json,
+    Toon,
+}
+
+impl Format {
+    fn extension(self) -> &'static str {
+        match self {
+            Format::Csv => "csv",
+            Format::Json => "json",
+            Format::Toon => "toon",
+        }
+    }
+
+    fn encode<T: Serialize>(self, rows: &[T]) -> Result<String> {
+        match self {
+            Format::Csv => to_csv(rows),
+            Format::Json => Ok(serde_json::to_string_pretty(rows)?),
+            Format::Toon => Ok(serde_toon2::to_string(&rows)?),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ExportOptions {
     pub from: Option<String>,
     pub to: Option<String>,
+    pub formats: Vec<Format>,
     pub activity: bool,
     pub water: bool,
     pub concurrency: usize,
@@ -26,6 +53,7 @@ impl Default for ExportOptions {
         Self {
             from: None,
             to: None,
+            formats: vec![Format::Csv],
             activity: true,
             water: true,
             concurrency: 8,
@@ -39,13 +67,13 @@ pub struct Progress {
     pub total: usize,
 }
 
-pub struct CsvFile {
-    pub name: &'static str,
+pub struct OutputFile {
+    pub name: String,
     pub content: String,
 }
 
 pub struct Report {
-    pub files: Vec<CsvFile>,
+    pub files: Vec<OutputFile>,
     pub days: usize,
     pub entries: usize,
     pub products: usize,
@@ -55,7 +83,7 @@ impl Report {
     pub fn write_to_dir(&self, dir: &Path) -> Result<()> {
         std::fs::create_dir_all(dir)?;
         for file in &self.files {
-            std::fs::write(dir.join(file.name), &file.content)?;
+            std::fs::write(dir.join(&file.name), &file.content)?;
         }
         Ok(())
     }
@@ -135,25 +163,20 @@ pub async fn export(
     };
 
     progress(Progress {
-        phase: "Building report",
+        phase: "Writing files",
         done: 0,
         total: 1,
     });
     let entries = nutrition_entries(&daily, &consumed, &products);
-    let files = vec![
-        CsvFile {
-            name: "nutrition_log.csv",
-            content: to_csv(&entries)?,
-        },
-        CsvFile {
-            name: "daily_summary.csv",
-            content: to_csv(&daily_rows(&daily, &exercises, &water))?,
-        },
-        CsvFile {
-            name: "meal_summary.csv",
-            content: to_csv(&meal_rows(&entries))?,
-        },
-    ];
+    let summary = daily_rows(&daily, &exercises, &water);
+    let meals = meal_rows(&entries);
+
+    let mut files = Vec::new();
+    for &format in &opts.formats {
+        render(format, "nutrition_log", &entries, &mut files)?;
+        render(format, "daily_summary", &summary, &mut files)?;
+        render(format, "meal_summary", &meals, &mut files)?;
+    }
 
     Ok(Report {
         days: daily.len(),
@@ -161,6 +184,19 @@ pub async fn export(
         products: products.len(),
         files,
     })
+}
+
+fn render<T: Serialize>(
+    format: Format,
+    name: &str,
+    rows: &[T],
+    files: &mut Vec<OutputFile>,
+) -> Result<()> {
+    files.push(OutputFile {
+        name: format!("{name}.{}", format.extension()),
+        content: format.encode(rows)?,
+    });
+    Ok(())
 }
 
 async fn registration_date(client: &Client) -> Result<String> {
@@ -214,39 +250,39 @@ struct NutritionRow {
     producer: String,
     #[serde(rename = "type")]
     kind: &'static str,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     amount: f64,
     serving: String,
-    #[serde(serialize_with = "round_opt")]
+    #[serde(serialize_with = "number_opt")]
     serving_quantity: Option<f64>,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     energy_kcal: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     protein_g: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     fat_g: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     carbs_g: f64,
 }
 
 #[derive(Serialize)]
 struct DailyRow {
     date: String,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     energy_kcal: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     energy_goal_kcal: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     carbs_g: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     protein_g: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     fat_g: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     steps: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     activity_energy_kcal: f64,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     water_ml: f64,
 }
 
@@ -254,7 +290,7 @@ struct DailyRow {
 struct MealRow {
     date: String,
     meal: String,
-    #[serde(serialize_with = "round")]
+    #[serde(serialize_with = "number")]
     energy_kcal: f64,
 }
 
@@ -397,18 +433,23 @@ fn to_csv<T: Serialize>(rows: &[T]) -> Result<String> {
     Ok(String::from_utf8(bytes).expect("csv output is valid utf-8"))
 }
 
-fn round<S: Serializer>(value: &f64, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-    let text = format!("{value:.2}");
-    serializer.serialize_str(text.trim_end_matches('0').trim_end_matches('.'))
+// round to two decimals, then emit whole numbers as integers so no format shows a stray ".0"
+fn number<S: Serializer>(value: &f64, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    let rounded = (value * 100.0).round() / 100.0;
+    if rounded.fract() == 0.0 && rounded.abs() < i64::MAX as f64 {
+        serializer.serialize_i64(rounded as i64)
+    } else {
+        serializer.serialize_f64(rounded)
+    }
 }
 
-fn round_opt<S: Serializer>(
+fn number_opt<S: Serializer>(
     value: &Option<f64>,
     serializer: S,
 ) -> std::result::Result<S::Ok, S::Error> {
     match value {
-        Some(value) => round(value, serializer),
-        None => serializer.serialize_str(""),
+        Some(value) => number(value, serializer),
+        None => serializer.serialize_none(),
     }
 }
 
@@ -432,9 +473,8 @@ fn check_date(date: &str) -> Result<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn meal_rows_sort_and_sum_per_meal() {
-        let entry = |date: &str, meal: &str, energy: f64| NutritionRow {
+    fn entry(date: &str, meal: &str, energy: f64) -> NutritionRow {
+        NutritionRow {
             date: date.into(),
             time: String::new(),
             meal: meal.into(),
@@ -448,15 +488,37 @@ mod tests {
             protein_g: 0.0,
             fat_g: 0.0,
             carbs_g: 0.0,
-        };
+        }
+    }
+
+    #[test]
+    fn meal_rows_sort_and_sum_per_meal() {
         let entries = [
             entry("2026-05-01", "lunch", 100.0),
             entry("2026-05-01", "lunch", 50.0),
             entry("2026-05-01", "dinner", 200.0),
         ];
         assert_eq!(
-            to_csv(&meal_rows(&entries)).unwrap(),
+            Format::Csv.encode(&meal_rows(&entries)).unwrap(),
             "date,meal,energy_kcal\n2026-05-01,dinner,200\n2026-05-01,lunch,150\n"
         );
+    }
+
+    #[test]
+    fn each_format_encodes_rows() {
+        let meals = meal_rows(&[entry("2026-05-01", "dinner", 200.0)]);
+        for format in [Format::Csv, Format::Json, Format::Toon] {
+            let out = format.encode(&meals).unwrap();
+            assert!(
+                out.contains("dinner"),
+                "{} missing data: {out}",
+                format.extension()
+            );
+            assert!(
+                out.contains("200"),
+                "{} missing value: {out}",
+                format.extension()
+            );
+        }
     }
 }

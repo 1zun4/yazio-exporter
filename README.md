@@ -1,8 +1,9 @@
 # yazio-exporter
 
-A command-line tool to export your [YAZIO](https://www.yazio.com/) food diary to CSV.
+A command-line tool to export your [YAZIO](https://www.yazio.com/) food diary to
+CSV, JSON or [TOON](https://github.com/toon-format/toon).
 
-Log in with your YAZIO account, pick a date range, and get three CSV files: every
+Log in with your YAZIO account, pick a date range, and get three reports: every
 logged food entry with its macros, a per-day summary, and calories per meal. The
 per-entry macros are computed locally and match YAZIO's own daily totals.
 
@@ -20,6 +21,9 @@ cargo install yazio-exporter
 # everything you've ever logged, into ./export
 yazio-exporter --email you@example.com --password 'secret' --out export
 
+# pick one or more formats
+yazio-exporter -e you@example.com -p secret --format json,toon --out export
+
 # or pass credentials via the environment
 export YAZIO_EMAIL=you@example.com
 export YAZIO_PASSWORD=secret
@@ -35,6 +39,7 @@ from your registration date up to today.
   -p, --password <PASSWORD>  [env: YAZIO_PASSWORD]
       --from <YYYY-MM-DD>    start date [default: registration date]
       --to <YYYY-MM-DD>      end date [default: today]
+  -f, --format <FORMAT>      csv, json, toon (repeatable) [default: csv]
   -o, --out <DIR>           output directory [default: .]
   -c, --concurrency <N>      concurrent requests [default: 8]
       --no-activity          skip steps/activity
@@ -43,14 +48,16 @@ from your registration date up to today.
 
 ## Output
 
-- `nutrition_log.csv` — one row per food entry (date, time, meal, product,
+Three reports, written in each requested format (`.csv`, `.json`, `.toon`):
+
+- `nutrition_log` — one row per food entry (date, time, meal, product,
   producer, amount, energy/protein/fat/carbs).
-- `daily_summary.csv` — YAZIO's daily totals plus energy goal, steps, activity
+- `daily_summary` — YAZIO's daily totals plus energy goal, steps, activity
   and water.
-- `meal_summary.csv` — calories per meal per day.
+- `meal_summary` — calories per meal per day.
 
 Recipe portions are listed but not broken down into macros (they're still counted
-in `daily_summary.csv`).
+in `daily_summary`).
 
 ## As a library
 

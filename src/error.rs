@@ -30,5 +30,11 @@ pub enum Error {
     Csv(#[from] csv::Error),
 
     #[error(transparent)]
+    Json(#[from] serde_json::Error),
+
+    #[error(transparent)]
+    Toon(#[from] serde_toon2::Error),
+
+    #[error(transparent)]
     Io(#[from] std::io::Error),
 }

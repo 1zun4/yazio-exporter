@@ -3,9 +3,9 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use indicatif::{ProgressBar, ProgressStyle};
-use yazio_exporter::{Client, ExportOptions, Progress, export};
+use yazio_exporter::{Client, ExportOptions, Format, Progress, export};
 
-/// Export your YAZIO food diary to CSV.
+/// Export your YAZIO food diary to CSV, JSON or TOON.
 #[derive(Parser)]
 #[command(name = "yazio-exporter", version, about)]
 struct Cli {
@@ -25,7 +25,11 @@ struct Cli {
     #[arg(long, value_name = "YYYY-MM-DD")]
     to: Option<String>,
 
-    /// Directory to write the CSV files into.
+    /// Output formats; repeat or comma-separate for several.
+    #[arg(short, long, value_enum, default_value = "csv", value_delimiter = ',')]
+    format: Vec<Format>,
+
+    /// Directory to write the files into.
     #[arg(short, long, default_value = ".", value_name = "DIR")]
     out: PathBuf,
 
@@ -70,6 +74,7 @@ async fn run() -> yazio_exporter::Result<()> {
     let opts = ExportOptions {
         from: cli.from,
         to: cli.to,
+        formats: cli.format,
         activity: !cli.no_activity,
         water: !cli.no_water,
         concurrency: cli.concurrency,
