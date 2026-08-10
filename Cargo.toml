@@ -1,9 +1,9 @@
 [package]
 name = "yazio-exporter"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Export your YAZIO food diary to CSV from the command line."
+description = "Export your YAZIO food diary and body data to CSV, JSON or TOON."
 authors = ["Izuna Seikatsu <izuna.seikatsu@ccbluex.net>"]
 license = "MIT"
 readme = "README.md"
@@ -32,10 +32,13 @@ serde_json = "1"
 serde_toon2 = "0.2"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 
 [profile.release]
 strip = true
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[dev-dependencies]
+wiremock = "0.6.5"

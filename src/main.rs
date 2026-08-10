@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use indicatif::{ProgressBar, ProgressStyle};
-use yazio_exporter::{Client, ExportOptions, Format, Progress, export};
+use yazio_exporter::{Client, Dataset, ExportOptions, Format, Layout, Progress, dataset, export};
 
 /// Export your YAZIO food diary to CSV, JSON or TOON.
 #[derive(Parser)]
@@ -29,6 +29,11 @@ struct Cli {
     #[arg(short, long, value_enum, default_value = "csv", value_delimiter = ',')]
     format: Vec<Format>,
 
+    /// How tables are spread across files. `auto` writes one CSV file per
+    /// table and a single bundled document for JSON and TOON.
+    #[arg(short, long, value_enum, default_value = "auto")]
+    layout: Layout,
+
     /// Directory to write the files into.
     #[arg(short, long, default_value = ".", value_name = "DIR")]
     out: PathBuf,
@@ -37,22 +42,54 @@ struct Cli {
     #[arg(short, long, default_value_t = 8)]
     concurrency: usize,
 
-    /// Skip steps and activity data.
+    /// Export only these datasets; comma-separate for several.
+    /// Defaults to all of them.
+    #[arg(long, value_enum, value_delimiter = ',')]
+    include: Vec<Dataset>,
+
+    /// Skip these datasets. `goals` and `feelings` cost one request per logged
+    /// day each, so excluding them speeds up a long export considerably.
+    #[arg(long, value_enum, value_delimiter = ',')]
+    exclude: Vec<Dataset>,
+
+    /// Blank the profile fields that identify the account (email, name, uuid).
     #[arg(long)]
+    redact: bool,
+
+    /// Deprecated: use `--exclude activity`.
+    #[arg(long, hide = true)]
     no_activity: bool,
 
-    /// Skip water-intake data.
-    #[arg(long)]
+    /// Deprecated: use `--exclude water`.
+    #[arg(long, hide = true)]
     no_water: bool,
+
+    /// Exit non-zero if any request failed.
+    #[arg(long)]
+    strict: bool,
+
+    /// Fetch every day in the range, not just days YAZIO reports as logged.
+    /// Much slower; use if you suspect days are missing.
+    #[arg(long)]
+    all_days: bool,
 
     #[arg(long, env = "YAZIO_BASE", default_value_t = yazio_exporter::DEFAULT_BASE.to_owned(), hide = true)]
     base: String,
+
+    /// API version to prefix every path with. Only change this if v9 stops
+    /// answering; newer versions also check `--user-agent`.
+    #[arg(long, env = "YAZIO_API_VERSION", default_value = yazio_exporter::api::API_VERSION, hide = true)]
+    api_version: String,
+
+    /// `User-Agent` to send. Newer API versions reject unrecognised ones.
+    #[arg(long, hide = true)]
+    user_agent: Option<String>,
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
     match run().await {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::FAILURE
@@ -60,10 +97,13 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> yazio_exporter::Result<()> {
+async fn run() -> yazio_exporter::Result<ExitCode> {
     let cli = Cli::parse();
 
-    let mut client = Client::with_base(cli.base);
+    let mut client = Client::with_base(cli.base).api_version(&cli.api_version);
+    if let Some(user_agent) = &cli.user_agent {
+        client = client.user_agent(user_agent)?;
+    }
 
     let spinner = ProgressBar::new_spinner();
     spinner.set_message("Logging in…");
@@ -71,13 +111,28 @@ async fn run() -> yazio_exporter::Result<()> {
     client.login(&cli.email, &cli.password).await?;
     spinner.finish_and_clear();
 
+    let mut exclude = cli.exclude.clone();
+    for (flag, deprecated, dataset) in [
+        ("--no-activity", cli.no_activity, Dataset::Activity),
+        ("--no-water", cli.no_water, Dataset::Water),
+    ] {
+        if deprecated {
+            eprintln!("warning: {flag} is deprecated; use --exclude {dataset:?}");
+            exclude.push(dataset);
+        }
+    }
+    let (datasets, forced) = dataset::resolve(&cli.include, &exclude);
+    for dataset in forced {
+        eprintln!("warning: {dataset:?} was re-enabled: another selected dataset needs it");
+    }
+
     let opts = ExportOptions {
         from: cli.from,
         to: cli.to,
-        formats: cli.format,
-        activity: !cli.no_activity,
-        water: !cli.no_water,
-        concurrency: cli.concurrency,
+        datasets,
+        all_days: cli.all_days,
+        redact: cli.redact,
+        concurrency: cli.concurrency.clamp(1, 64),
     };
 
     let bar = ProgressBar::new(1);
@@ -106,18 +161,28 @@ async fn run() -> yazio_exporter::Result<()> {
     .await?;
     bar.finish_and_clear();
 
-    report.write_to_dir(&cli.out)?;
+    report.write_to_dir(&cli.out, &cli.format, cli.layout)?;
 
-    if report.days == 0 {
+    let stats = report.stats;
+    if stats.days == 0 {
         println!("No logged days found in the selected range.");
     } else {
         println!(
             "Exported {} day(s), {} food entries and {} products to {}/",
-            report.days,
-            report.entries,
-            report.products,
+            stats.days,
+            stats.entries,
+            stats.products,
             cli.out.display()
         );
     }
-    Ok(())
+    if stats.warnings > 0 {
+        eprintln!(
+            "warning: {} request(s) failed; see the warnings table",
+            stats.warnings
+        );
+        if cli.strict {
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }

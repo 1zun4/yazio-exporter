@@ -1,0 +1,259 @@
+//! End-to-end tests against a stub API.
+//!
+//! These cover the behaviours that are easy to break and hard to notice: a
+//! missing record is not a failure, a failing one is recorded rather than
+//! swallowed, and every table still encodes to TOON's compact tabular form.
+
+use std::collections::BTreeSet;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+use yazio_exporter::{Client, Dataset, ExportOptions, Format, Layout, Report, dataset, export};
+
+const DATE: &str = "2026-05-01";
+
+async fn stub() -> MockServer {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v9/oauth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "token", "refresh_token": "refresh"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v9/user/consumed-items/nutrients-daily"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "date": DATE, "energy": 250.0, "carb": 10.0, "protein": 5.0, "fat": 2.0,
+                "energy_goal": 2000.0
+            }])),
+        )
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v9/user/consumed-items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "products": [{
+                "id": "entry-1", "product_id": "prod-1", "date": "2026-05-01 12:00:00",
+                "daytime": "lunch", "amount": 100.0, "serving": "portion",
+                "serving_quantity": 1.0
+            }],
+            "recipe_portions": [],
+            "simple_products": []
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v9/products/prod-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "name": "Oats", "producer": "Acme", "base_unit": "g", "category": "cereals",
+            "is_verified": true,
+            "servings": [{ "serving": "portion", "amount": 100.0 }],
+            // per one base unit, as YAZIO reports them
+            "nutrients": {
+                "energy.energy": 2.5, "nutrient.carb": 0.1, "nutrient.protein": 0.05,
+                "nutrient.fat": 0.02, "mineral.iron": 0.000034
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    server
+}
+
+fn diary_only() -> BTreeSet<Dataset> {
+    dataset::resolve(&[Dataset::Diary, Dataset::Products], &[]).0
+}
+
+async fn run(server: &MockServer, datasets: BTreeSet<Dataset>) -> Report {
+    let client = Client::with_base(server.uri());
+    client.login("user@example.com", "secret").await.unwrap();
+    export(
+        &client,
+        &ExportOptions {
+            from: Some(DATE.into()),
+            to: Some(DATE.into()),
+            datasets,
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .await
+    .unwrap()
+}
+
+fn table<'a>(report: &'a Report, name: &str) -> &'a yazio_exporter::Table {
+    report.table(name).expect("table is always emitted")
+}
+
+#[tokio::test]
+async fn exports_the_diary_with_nutrients_scaled_by_amount() {
+    let server = stub().await;
+    let report = run(&server, diary_only()).await;
+
+    let log = table(&report, "nutrition_log");
+    assert_eq!(log.rows.len(), 1);
+    let at = |name: &str| log.columns.iter().position(|c| c == name).unwrap();
+    // 100 g x 2.5 kcal per gram
+    assert_eq!(
+        log.rows[0][at("energy_kcal")],
+        yazio_exporter::Cell::Int(250)
+    );
+    assert_eq!(
+        log.rows[0][at("product")],
+        yazio_exporter::Cell::Str("Oats".into())
+    );
+    // 0.000034 g/g x 100 g = 3.4 mg
+    assert_eq!(log.rows[0][at("iron_mg")], yazio_exporter::Cell::Num(3.4));
+
+    // matches YAZIO's own total, so nothing is flagged
+    assert!(table(&report, "warnings").is_empty());
+}
+
+#[tokio::test]
+async fn a_missing_record_is_not_a_failure_but_a_broken_request_is() {
+    let server = stub().await;
+    // no water logged that day
+    Mock::given(method("GET"))
+        .and(path("/v9/user/water-intake"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    // ...but the exercise endpoint is genuinely broken
+    Mock::given(method("GET"))
+        .and(path("/v9/user/exercises"))
+        .and(query_param("date", DATE))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let datasets = dataset::resolve(&[Dataset::Diary, Dataset::Water, Dataset::Activity], &[]).0;
+    let report = run(&server, datasets).await;
+
+    let warnings = table(&report, "warnings");
+    let messages: Vec<_> = warnings
+        .rows
+        .iter()
+        .map(|row| format!("{:?}", row[1]))
+        .collect();
+    assert!(
+        messages.iter().any(|m| m.contains("exercises")),
+        "the 500 should be recorded: {messages:?}"
+    );
+    assert!(
+        !messages.iter().any(|m| m.contains("water")),
+        "a 404 means nothing was logged, not that anything failed: {messages:?}"
+    );
+    assert_eq!(report.stats.warnings, warnings.rows.len());
+}
+
+#[tokio::test]
+async fn reconciliation_flags_a_day_that_stops_adding_up() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v9/oauth/token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "access_token": "token" })),
+        )
+        .mount(&server)
+        .await;
+    // YAZIO says 900 kcal...
+    Mock::given(method("GET"))
+        .and(path("/v9/user/consumed-items/nutrients-daily"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "date": DATE, "energy": 900.0, "energy_goal": 2000.0
+            }])),
+        )
+        .mount(&server)
+        .await;
+    // ...but the day's entries are empty
+    Mock::given(method("GET"))
+        .and(path("/v9/user/consumed-items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "products": [], "recipe_portions": [], "simple_products": []
+        })))
+        .mount(&server)
+        .await;
+
+    let report = run(&server, diary_only()).await;
+    let warnings = table(&report, "warnings");
+    assert_eq!(warnings.rows.len(), 1, "{:?}", warnings.rows);
+    assert_eq!(
+        warnings.rows[0][0],
+        yazio_exporter::Cell::Str("Reconcile".into())
+    );
+}
+
+#[tokio::test]
+async fn every_table_encodes_to_toon_tabular_form_in_both_layouts() {
+    let server = stub().await;
+    let report = run(&server, diary_only()).await;
+
+    for table in &report.tables {
+        assert!(
+            table.has_valid_columns(),
+            "{} has a dotted column, which a TOON decoder would re-nest",
+            table.name
+        );
+        let toon = Format::Toon.encode_table(table).unwrap();
+        if !table.is_empty() {
+            assert!(
+                toon.starts_with(&format!("[{}]{{", table.rows.len())),
+                "{} is not tabular: {}",
+                table.name,
+                toon.lines().next().unwrap_or_default()
+            );
+        }
+    }
+
+    let bundle = Format::Toon.encode_bundle(&report.tables).unwrap();
+    for table in report.tables.iter().filter(|t| !t.is_empty()) {
+        assert!(
+            bundle.contains(&format!("{}[{}]{{", table.name, table.rows.len())),
+            "{} is not tabular inside the bundle",
+            table.name
+        );
+    }
+
+    // JSON stays an array of objects with the columns in declared order.
+    // Asserted on the raw text rather than a parsed value: `serde_json::Value`
+    // is a BTreeMap by default and would alphabetise the keys on the way back
+    // in, which is precisely why the encoder streams instead of building one.
+    let json = Format::Json.encode_bundle(&report.tables).unwrap();
+    // anchored on the bundle key, not the earlier mention inside `tables`
+    let log = json.split("\"nutrition_log\": [").nth(1).unwrap();
+    let order = |key: &str| log.find(&format!("\"{key}\"")).unwrap();
+    assert!(order("date") < order("logged_at"));
+    assert!(order("logged_at") < order("energy_kcal"));
+    assert!(order("date") < order("ai_generated"));
+}
+
+#[tokio::test]
+async fn writing_a_bundle_still_produces_one_csv_file_per_table() {
+    let server = stub().await;
+    let report = run(&server, diary_only()).await;
+    let dir = tempdir();
+
+    report
+        .write_to_dir(&dir, &[Format::Csv, Format::Toon], Layout::Bundle)
+        .unwrap();
+
+    assert!(dir.join("nutrition_log.csv").exists(), "csv cannot bundle");
+    assert!(!dir.join("export.csv").exists());
+    assert!(dir.join("export.toon").exists());
+    assert!(!dir.join("nutrition_log.toon").exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A scratch directory keyed to the test binary's pid.
+fn tempdir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("yazio-export-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
