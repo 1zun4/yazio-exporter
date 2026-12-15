@@ -1,5 +1,6 @@
 use super::*;
 use crate::table::TableBuilder;
+use rstest::rstest;
 
 fn sample() -> Table {
     let mut builder = TableBuilder::new("sample", ["date", "meal", "energy_kcal", "note"]);
@@ -67,11 +68,19 @@ fn toon_bundle_nests_a_tabular_block_per_table() {
     );
 }
 
-#[test]
-fn bundle_layout_falls_back_to_files_for_csv() {
-    assert_eq!(Format::Csv.resolve(Layout::Bundle), (true, false));
-    assert_eq!(Format::Json.resolve(Layout::Bundle), (false, true));
-    assert_eq!(Format::Csv.resolve(Layout::Auto), (true, false));
-    assert_eq!(Format::Toon.resolve(Layout::Auto), (false, true));
-    assert_eq!(Format::Toon.resolve(Layout::Both), (true, true));
+#[rstest]
+#[case(Format::Csv, Layout::Auto, (true,false))]
+#[case(Format::Csv, Layout::Files, (true,false))]
+#[case(Format::Csv, Layout::Bundle, (true,false))]
+#[case(Format::Csv, Layout::Both, (true,false))]
+#[case(Format::Json, Layout::Auto, (false,true))]
+#[case(Format::Json, Layout::Files, (true,false))]
+#[case(Format::Json, Layout::Bundle, (false,true))]
+#[case(Format::Json, Layout::Both, (true,true))]
+#[case(Format::Toon, Layout::Auto, (false,true))]
+#[case(Format::Toon, Layout::Files, (true,false))]
+#[case(Format::Toon, Layout::Bundle, (false,true))]
+#[case(Format::Toon, Layout::Both, (true,true))]
+fn output_layout(#[case] format: Format, #[case] layout: Layout, #[case] expected: (bool, bool)) {
+    assert_eq!(format.resolve(layout), expected);
 }

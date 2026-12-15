@@ -6,8 +6,10 @@
 
 use crate::error::Error;
 use crate::table::{Cell, Table, TableBuilder};
+use strum::IntoStaticStr;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
 pub enum WarningKind {
     /// The API answered, but not with success.
     Http,
@@ -17,17 +19,6 @@ pub enum WarningKind {
     Transport,
     /// The response parsed, but the data in it was unusable or surprising.
     Data,
-}
-
-impl WarningKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            WarningKind::Http => "http",
-            WarningKind::Decode => "decode",
-            WarningKind::Transport => "transport",
-            WarningKind::Data => "data",
-        }
-    }
 }
 
 pub struct Warning {
@@ -109,7 +100,7 @@ impl Warnings {
                 } else {
                     Some(warning.key)
                 }),
-                Cell::Str(warning.kind.as_str().to_owned()),
+                Cell::from(<&str>::from(warning.kind)),
                 Cell::from(warning.status.map(|s| s as i64)),
                 Cell::Str(warning.message),
             ]);
