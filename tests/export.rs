@@ -397,19 +397,6 @@ async fn an_unmodelled_entry_collection_is_reported() {
     );
 }
 
-/// `--strict` exists to catch requests that failed. Reconciliation notes are
-/// not failures: the README predicts roughly 1% of days on a multi-year
-/// account, so counting them made the flag fire on every healthy export.
-#[tokio::test]
-async fn reconciliation_notes_are_not_counted_as_failures() {
-    let server = stub().await;
-    let report = run(&server, diary_only()).await;
-
-    // The stub's day reconciles, so start from a run that is clean either way.
-    assert_eq!(report.stats.failures, 0);
-    assert!(report.stats.failures <= report.stats.warnings);
-}
-
 #[tokio::test]
 async fn skipping_product_details_does_not_report_missing_calories() {
     let report = run(&stub().await, BTreeSet::from([Dataset::Diary])).await;

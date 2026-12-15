@@ -487,7 +487,7 @@ mod tests {
             uuid: Some("abc".into()),
             body_height: Some(180.0),
             sex: Some("male".into()),
-            ..User::empty()
+            ..User::default()
         };
         let table = profile(&user, true);
         let at = |name: &str| table.columns.iter().position(|c| c == name).unwrap();
