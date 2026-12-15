@@ -1,12 +1,12 @@
 //! Table builders for everything outside the food diary.
 
 use crate::model::{
-    BodyValue, DietaryPreferences, Exercises, FastingSession, Feeling, Goals, Product, Settings,
-    StreakDay, Subscription, User,
+    BodyValue, DietaryPreferences, ExerciseSummary, Exercises, FastingSession, Feeling, Goals,
+    Product, Settings, StreakDay, Subscription, User,
 };
 use crate::nutrient::{NutrientTableBuilder, NutrientVec};
-use crate::table::{Cell, Table, TableBuilder};
-use std::collections::HashMap;
+use crate::table::{Cell, Table, TableBuilder, cell_from_json};
+use std::collections::{BTreeSet, HashMap};
 
 /// Sorts a map's keys so a re-run over the same range produces the same file.
 fn sorted<V>(map: &HashMap<String, V>) -> Vec<(&String, &V)> {
@@ -111,7 +111,7 @@ pub fn goals(dates: &[String], goals: &HashMap<String, (Goals, Goals)>) -> Table
 /// distance, duration and provenance from the per-day one.
 pub fn activity(
     dates: &[String],
-    summary: &HashMap<String, crate::model::ExerciseSummary>,
+    summary: &HashMap<String, ExerciseSummary>,
     exercises: &HashMap<String, Exercises>,
 ) -> (Table, Table) {
     let mut daily = TableBuilder::new(
@@ -235,7 +235,7 @@ pub fn feelings(dates: &[String], feelings: &HashMap<String, Feeling>) -> Table 
 /// The endpoint returns the whole account's calendar; trimming it to the
 /// requested range keeps this table joinable with every other one.
 pub fn streak(dates: &[String], days: &HashMap<String, StreakDay>) -> Table {
-    let in_range: std::collections::BTreeSet<&str> = dates.iter().map(String::as_str).collect();
+    let in_range: BTreeSet<&str> = dates.iter().map(String::as_str).collect();
     let mut builder = TableBuilder::new("streak", ["date", "daytimes", "origin_of_recovery"]);
     for (date, day) in sorted(days) {
         if !in_range.contains(date.as_str()) {
@@ -348,13 +348,7 @@ pub fn settings(settings: &Settings, preferences: &DietaryPreferences) -> Table 
     for (key, value) in &settings.0 {
         builder.push(vec![
             Cell::Str(key.replace('.', "_")),
-            match value {
-                serde_json::Value::Null => Cell::Null,
-                serde_json::Value::Bool(b) => Cell::Bool(*b),
-                serde_json::Value::Number(n) => n.as_f64().map_or(Cell::Null, Cell::num),
-                serde_json::Value::String(s) => Cell::Str(s.clone()),
-                other => Cell::Str(other.to_string()),
-            },
+            cell_from_json(Some(value)),
         ]);
     }
     builder.push(vec![
