@@ -1,25 +1,28 @@
-[package]
-name = "yazio-exporter"
+[workspace]
+resolver = "3"
+
+[workspace.package]
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
-description = "Export your YAZIO food diary and body data to CSV, JSON or TOON."
+rust-version = "1.88"
 authors = ["Izuna Seikatsu <izuna.seikatsu@ccbluex.net>"]
 license = "MIT"
-readme = "README.md"
 repository = "https://github.com/1zun4/yazio-exporter"
+
+[package]
+name = "yazio-exporter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Export your YAZIO food diary and body data to CSV, JSON or TOON."
+readme = "README.md"
 homepage = "https://github.com/1zun4/yazio-exporter"
 keywords = ["yazio", "nutrition", "csv", "export", "health"]
 categories = ["command-line-utilities"]
-exclude = [".env", ".github/"]
-
-[[bin]]
-name = "yazio-exporter"
-path = "src/main.rs"
-
-[lib]
-name = "yazio_exporter"
-path = "src/lib.rs"
+include = ["src/**", "tests/**", "README.md", "LICENSE"]
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
