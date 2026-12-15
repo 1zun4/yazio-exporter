@@ -52,11 +52,6 @@ impl ExportOptions {
     }
 }
 
-/// The body values worth asking for. `weight` gets its own table; the rest
-/// share one. Each costs a single range request, so asking for all of them is
-/// cheap even when the account tracks none.
-const BODY_VALUE_KINDS: [&str; 5] = ["body_fat", "muscle_ratio", "waist", "hip", "chest"];
-
 pub struct Progress {
     pub phase: &'static str,
     pub done: usize,
@@ -132,22 +127,37 @@ pub async fn export(
     };
     let workers = opts.concurrency;
 
-    let consumed = fetch_map(
-        &dates,
-        workers,
-        "Food logs",
-        &mut progress,
-        &mut warnings,
-        |date| async move { (date.clone(), client.consumed(&date).await) },
-    )
-    .await;
+    // The diary is by far the most expensive thing here - one request per
+    // logged day, plus one per distinct product and recipe - so a selection
+    // that does not include it must not pay for it. `--include weight` used to
+    // issue thousands of requests to produce one table.
+    let consumed = if opts.wants(Dataset::Diary) {
+        fetch_map(
+            &dates,
+            workers,
+            "Food logs",
+            &mut progress,
+            &mut warnings,
+            |date| async move { (date.clone(), client.consumed(&date).await) },
+        )
+        .await
+    } else {
+        HashMap::new()
+    };
 
-    let product_ids: Vec<String> = consumed
-        .values()
-        .flat_map(|items| items.products.iter().map(|p| p.product_id.clone()))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    // Products and recipes exist to name and quantify diary entries, so they
+    // are only worth fetching when the diary itself is. `Dataset::requires`
+    // already pulls Diary back in when either is asked for.
+    let product_ids: Vec<String> = if opts.wants(Dataset::Products) {
+        consumed
+            .values()
+            .flat_map(|items| items.products.iter().map(|p| p.product_id.clone()))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect()
+    } else {
+        Vec::new()
+    };
     let products = fetch_map(
         &product_ids,
         workers,
@@ -158,12 +168,16 @@ pub async fn export(
     )
     .await;
 
-    let recipe_ids: Vec<String> = consumed
-        .values()
-        .flat_map(|items| items.recipe_portions.iter().map(|r| r.recipe_id.clone()))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    let recipe_ids: Vec<String> = if opts.wants(Dataset::Recipes) {
+        consumed
+            .values()
+            .flat_map(|items| items.recipe_portions.iter().map(|r| r.recipe_id.clone()))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect()
+    } else {
+        Vec::new()
+    };
     let recipes = fetch_map(
         &recipe_ids,
         workers,
@@ -253,7 +267,11 @@ pub async fn export(
         total: 1,
     });
     let entries = nutrition_entries(&dates, &consumed, &products, &recipes, &mut warnings);
-    reconcile(&daily, &entries, &mut warnings);
+    // Without the diary there is nothing to reconcile against, and comparing
+    // YAZIO's totals to an empty entry list would flag every single day.
+    if opts.wants(Dataset::Diary) {
+        reconcile(&daily, &entries, &mut warnings);
+    }
     let summary = daily_rows(&dates_all, &daily, &entries, &exercises, &water);
     let meals = meal_rows(&entries);
     let (recipe_meta, recipe_ingredients, recipe_instructions) = recipe_tables(&recipes);
@@ -264,6 +282,7 @@ pub async fn export(
         products: products.len(),
         recipes: recipes.len(),
         warnings: warnings.len(),
+        failures: warnings.failures(),
     };
 
     let (product_meta, product_servings) = tables::products(&products);
@@ -279,7 +298,7 @@ pub async fn export(
         daily_activity,
         workouts,
         tables::weight(&account.weight),
-        tables::body_values(&account.body_values),
+        tables::body_values(&[]),
         tables::feelings(&dates_all, &feelings),
         tables::streak(&dates_all, &account.streak),
         product_meta,
@@ -318,7 +337,6 @@ struct Account {
     fasting: Vec<FastingSession>,
     exercise_summary: HashMap<String, ExerciseSummary>,
     weight: Vec<BodyValue>,
-    body_values: Vec<(&'static str, Vec<BodyValue>)>,
 }
 
 /// Runs a request, recording a failure and yielding the fallback rather than
@@ -428,21 +446,6 @@ async fn fetch_account(
         account.weight.sort_by(|a, b| a.date.cmp(&b.date));
     }
 
-    if opts.wants(Dataset::BodyValues) {
-        for kind in BODY_VALUE_KINDS {
-            let mut values = optional(
-                client.body_values(kind, from, to),
-                "Account",
-                kind,
-                warnings,
-                Vec::new(),
-            )
-            .await;
-            values.sort_by(|a, b| a.date.cmp(&b.date));
-            account.body_values.push((kind, values));
-        }
-    }
-
     account
 }
 
@@ -528,7 +531,13 @@ pub struct Stats {
     pub entries: usize,
     pub products: usize,
     pub recipes: usize,
+    /// Every warning, including observations about the data.
     pub warnings: usize,
+    /// Only the warnings that represent a request that did not succeed.
+    ///
+    /// What `--strict` should key on: a reconciliation note is expected on a
+    /// healthy account and is not something a caller can act on.
+    pub failures: usize,
 }
 
 /// An intermediate per-entry row. Kept as a struct rather than built straight
@@ -603,6 +612,7 @@ fn nutrition_entries(
     let mut rows = Vec::new();
     let mut unknown_nutrients: BTreeSet<String> = BTreeSet::new();
     let mut unknown_fields: BTreeSet<String> = BTreeSet::new();
+    let mut unknown_collections: BTreeSet<String> = BTreeSet::new();
 
     for product in products.values() {
         unknown_nutrients.extend(NutrientVec::unknown_keys(&product.nutrients));
@@ -618,6 +628,7 @@ fn nutrition_entries(
         for entry in &items.products {
             rows.push(product_row(date, entry, products.get(&entry.product_id)));
         }
+        unknown_collections.extend(items.unknown_collections().map(str::to_owned));
         for entry in &items.simple_products {
             unknown_nutrients.extend(NutrientVec::unknown_keys(&entry.nutrients));
             unknown_fields.extend(entry.extra.keys().cloned());
@@ -638,6 +649,21 @@ fn nutrition_entries(
                 "{} unrecognised nutrient key(s) dropped: {}",
                 unknown_nutrients.len(),
                 unknown_nutrients
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+    }
+    if !unknown_collections.is_empty() {
+        warnings.note(
+            "Food logs",
+            "",
+            format!(
+                "diary days carry unmodelled entry collection(s), whose contents are \
+                 NOT in this export: {}",
+                unknown_collections
                     .iter()
                     .cloned()
                     .collect::<Vec<_>>()

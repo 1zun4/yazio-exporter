@@ -175,14 +175,21 @@ async fn run() -> yazio_exporter::Result<ExitCode> {
             cli.out.display()
         );
     }
-    if stats.warnings > 0 {
+    // Said separately, because they mean different things. Reconciliation
+    // notes are expected on any multi-year account and nothing failed to
+    // produce them; calling them failures made --strict useless.
+    if stats.failures > 0 {
         eprintln!(
             "warning: {} request(s) failed; see the warnings table",
-            stats.warnings
+            stats.failures
         );
-        if cli.strict {
-            return Ok(ExitCode::FAILURE);
-        }
+    }
+    let observations = stats.warnings - stats.failures;
+    if observations > 0 {
+        eprintln!("note: {observations} observation(s) about the data; see the warnings table");
+    }
+    if cli.strict && stats.failures > 0 {
+        return Ok(ExitCode::FAILURE);
     }
     Ok(ExitCode::SUCCESS)
 }

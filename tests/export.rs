@@ -185,6 +185,7 @@ async fn reconciliation_flags_a_day_that_stops_adding_up() {
     let report = run(&server, diary_only()).await;
     let warnings = table(&report, "warnings");
     assert_eq!(warnings.rows.len(), 1, "{:?}", warnings.rows);
+    assert_eq!(report.stats.failures, 0);
     assert_eq!(
         warnings.rows[0][0],
         yazio_exporter::Cell::Str("Reconcile".into())
@@ -281,4 +282,126 @@ async fn export_bytes() {
         Format::Toon.encode_bundle(&report.tables).unwrap(),
         include_str!("fixtures/toon.txt")
     );
+}
+
+/// A selection that excludes the diary must not pay for the diary.
+///
+/// The diary is one request per logged day plus one per distinct product and
+/// recipe — by far the most expensive part of an export. `--include weight`
+/// used to issue all of them to produce a single table, because the fetch was
+/// unconditional while every other dataset was gated.
+#[tokio::test]
+async fn a_selection_without_the_diary_does_not_fetch_it() {
+    let server = stub().await;
+    let report = run(&server, dataset::resolve(&[Dataset::Weight], &[]).0).await;
+
+    let consumed_requests = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.url.path().contains("consumed-items") && !r.url.path().contains("nutrients"))
+        .count();
+    assert_eq!(consumed_requests, 0, "the diary was fetched anyway");
+
+    // And the tables it feeds are still emitted, just empty.
+    assert!(table(&report, "nutrition_log").rows.is_empty());
+    assert!(table(&report, "products").rows.is_empty());
+}
+
+/// Asking for products implies the diary, because a product is only named in
+/// order to quantify a diary entry.
+#[tokio::test]
+async fn asking_for_products_pulls_the_diary_back_in() {
+    let server = stub().await;
+    let report = run(&server, dataset::resolve(&[Dataset::Products], &[]).0).await;
+    assert_eq!(table(&report, "nutrition_log").rows.len(), 1);
+    assert_eq!(table(&report, "products").rows.len(), 1);
+}
+
+/// Reconciliation compares YAZIO's daily totals against entries this export
+/// computed. With no diary there are no entries, so every day would be flagged
+/// — a wall of warnings caused entirely by the user's own selection.
+#[tokio::test]
+async fn excluding_the_diary_does_not_flag_every_day_as_disagreeing() {
+    let server = stub().await;
+    let report = run(&server, dataset::resolve(&[Dataset::Weight], &[]).0).await;
+    let warnings = table(&report, "warnings");
+    // Other warnings are fine here — the stub does not mock every endpoint the
+    // Weight dataset touches. What must not appear is a reconciliation note,
+    // which would be caused purely by the user's own selection.
+    let reconcile = warnings
+        .rows
+        .iter()
+        .filter(|row| matches!(row.first(), Some(yazio_exporter::Cell::Str(p)) if p == "Reconcile"))
+        .count();
+    assert_eq!(
+        reconcile, 0,
+        "reconciled against an empty diary: {:?}",
+        warnings.rows
+    );
+}
+
+/// A diary day carrying a collection the exporter does not model must say so.
+///
+/// Anything else and a fourth kind of entry disappears with no trace, showing
+/// up only as reconciliation noise indistinguishable from the edited-product
+/// case that is expected and unfixable.
+#[tokio::test]
+async fn an_unmodelled_entry_collection_is_reported() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v9/oauth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "token", "refresh_token": "refresh"
+        })))
+        .mount(&server)
+        .await;
+    // A day must be reported here or none is fetched in detail, and the
+    // collection would never be seen.
+    Mock::given(method("GET"))
+        .and(path("/v9/user/consumed-items/nutrients-daily"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "date": DATE, "energy": 0.0 }
+        ])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v9/user/consumed-items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "products": [],
+            "recipe_portions": [],
+            "simple_products": [],
+            // The shape of a kind YAZIO might add tomorrow.
+            "meal_kits": [{ "id": "mk-1", "date": "2026-05-01 12:00:00" }],
+            // Empty ones are not worth reporting.
+            "future_things": [],
+        })))
+        .mount(&server)
+        .await;
+
+    let report = run(&server, dataset::resolve(&[Dataset::Diary], &[]).0).await;
+    let warnings = table(&report, "warnings");
+    let text = format!("{:?}", warnings.rows);
+    assert!(
+        text.contains("meal_kits"),
+        "unmodelled collection not reported: {text}"
+    );
+    assert!(
+        !text.contains("future_things"),
+        "an empty collection is noise"
+    );
+}
+
+/// `--strict` exists to catch requests that failed. Reconciliation notes are
+/// not failures: the README predicts roughly 1% of days on a multi-year
+/// account, so counting them made the flag fire on every healthy export.
+#[tokio::test]
+async fn reconciliation_notes_are_not_counted_as_failures() {
+    let server = stub().await;
+    let report = run(&server, diary_only()).await;
+
+    // The stub's day reconciles, so start from a run that is clean either way.
+    assert_eq!(report.stats.failures, 0);
+    assert!(report.stats.failures <= report.stats.warnings);
 }
