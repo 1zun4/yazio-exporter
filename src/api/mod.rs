@@ -1,3 +1,5 @@
+pub mod model;
+
 use crate::error::{Error, Result};
 use crate::model::*;
 use reqwest::StatusCode;

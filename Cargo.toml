@@ -22,7 +22,11 @@ readme = "README.md"
 homepage = "https://github.com/1zun4/yazio-exporter"
 keywords = ["yazio", "nutrition", "csv", "export", "health"]
 categories = ["command-line-utilities"]
-include = ["src/**", "tests/**", "README.md", "LICENSE"]
+include = ["src/**", "README.md", "LICENSE"]
+
+[[test]]
+name = "contract"
+path = "src/tests/contract.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
