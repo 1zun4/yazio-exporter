@@ -10,7 +10,7 @@ pub struct Token {
 /// `GET /user`. Field set taken from a live v9 response, which differs from the
 /// published v22 description: it carries `is_premium`, `pal`, `locale` and
 /// `last_active_date`, and has no `activity_degree` or `food_database_country`.
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct User {
     pub registration_date: String,
     pub uuid: Option<String>,
@@ -47,48 +47,6 @@ pub struct User {
     pub diet: Option<Diet>,
     #[serde(default)]
     pub tags: Vec<String>,
-}
-
-impl User {
-    #[cfg(test)]
-    pub fn empty() -> Self {
-        User {
-            registration_date: String::new(),
-            uuid: None,
-            email: None,
-            first_name: None,
-            last_name: None,
-            sex: None,
-            date_of_birth: None,
-            body_height: None,
-            start_weight: None,
-            weight_change_per_week: None,
-            goal: None,
-            pal: None,
-            city: None,
-            country: None,
-            language: None,
-            locale: None,
-            timezone_offset: None,
-            unit_mass: None,
-            unit_energy: None,
-            unit_length: None,
-            unit_serving: None,
-            unit_glucose: None,
-            is_premium: None,
-            premium_type: None,
-            login_type: None,
-            email_confirmation_status: None,
-            newsletter_opt_in: None,
-            last_active_date: None,
-            reset_date: None,
-            profile_image: None,
-            user_token: None,
-            stripe_customer_id: None,
-            diet: None,
-            tags: Vec::new(),
-        }
-    }
 }
 
 #[derive(Deserialize)]

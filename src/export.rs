@@ -11,7 +11,7 @@ use crate::model::{
 use crate::nutrient::{NutrientTableBuilder, NutrientVec};
 use crate::table::{Cell, Table, TableBuilder};
 use crate::tables;
-use futures::stream::{self, StreamExt};
+use futures_util::stream::{self, StreamExt};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::future::Future;
