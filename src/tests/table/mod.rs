@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 #[test]
 fn num_rounds_to_two_decimals_and_demotes_whole_values() {
@@ -29,10 +30,7 @@ fn join_flattens_lists_and_nulls_empties() {
 
 #[test]
 fn from_json_array_unions_keys_and_stringifies_nesting() {
-    let values = vec![
-        serde_json::json!({ "a": 1, "b": "x" }),
-        serde_json::json!({ "a": 2, "c": [1, 2] }),
-    ];
+    let values = vec![json!({ "a": 1, "b": "x" }), json!({ "a": 2, "c": [1, 2] })];
     let table = from_json_array("t", &values);
     assert_eq!(table.columns, ["a", "b", "c"]);
     assert_eq!(

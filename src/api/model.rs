@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Deserialize)]
@@ -60,7 +61,7 @@ pub struct Diet {
 /// `GET /user/settings`. All booleans plus one enum; modelled loosely so a new
 /// toggle does not break the export.
 #[derive(Deserialize, Default)]
-pub struct Settings(pub BTreeMap<String, serde_json::Value>);
+pub struct Settings(pub BTreeMap<String, Value>);
 
 #[derive(Deserialize, Default)]
 pub struct DietaryPreferences {
@@ -195,7 +196,7 @@ pub struct ConsumedItems {
     /// already keeps its unknowns for exactly this reason; this is the same
     /// idea one level up.
     #[serde(flatten)]
-    pub extra: BTreeMap<String, serde_json::Value>,
+    pub extra: BTreeMap<String, Value>,
 }
 
 impl ConsumedItems {
@@ -205,8 +206,7 @@ impl ConsumedItems {
     /// that is always empty tells nobody anything.
     pub fn unknown_collections(&self) -> impl Iterator<Item = &str> {
         self.extra.iter().filter_map(|(key, value)| {
-            matches!(value, serde_json::Value::Array(items) if !items.is_empty())
-                .then_some(key.as_str())
+            matches!(value, Value::Array(items) if !items.is_empty()).then_some(key.as_str())
         })
     }
 }
@@ -248,7 +248,7 @@ pub struct SimpleProduct {
     /// the API, so anything we did not model is kept here and reported rather
     /// than silently dropped.
     #[serde(flatten)]
-    pub extra: BTreeMap<String, serde_json::Value>,
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -270,7 +270,7 @@ pub struct Recipe {
     #[serde(default)]
     pub servings: Vec<RecipeServing>,
     #[serde(default)]
-    pub instructions: Vec<serde_json::Value>,
+    pub instructions: Vec<Value>,
 }
 
 #[derive(Deserialize)]

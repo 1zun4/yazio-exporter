@@ -17,10 +17,11 @@ use diary::{daily_rows, meal_rows, nutrition_entries, nutrition_table, recipe_ta
 use fetch::{Warnings, tables_table};
 use futures_util::stream::{self, StreamExt};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs::File;
+use std::fs::{File, create_dir_all};
 use std::future::Future;
 use std::io::{BufWriter, Write};
 use std::path::Path;
+use time::format_description::FormatItem;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime};
 
@@ -73,7 +74,7 @@ impl Report {
     }
 
     pub fn write_to_dir(&self, dir: &Path, formats: &[Format], layout: Layout) -> Result<()> {
-        std::fs::create_dir_all(dir)?;
+        create_dir_all(dir)?;
         for &format in formats {
             let (per_table, bundle) = format.resolve(layout);
             if per_table {
@@ -588,8 +589,7 @@ pub struct Stats {
     pub failures: usize,
 }
 
-const DATE: &[time::format_description::FormatItem<'static>] =
-    format_description!("[year]-[month]-[day]");
+const DATE: &[FormatItem<'static>] = format_description!("[year]-[month]-[day]");
 
 fn today() -> String {
     local_now()
@@ -602,7 +602,7 @@ fn local_now() -> OffsetDateTime {
     OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc())
 }
 
-const TIMESTAMP: &[time::format_description::FormatItem<'static>] =
+const TIMESTAMP: &[FormatItem<'static>] =
     format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
 
 fn now() -> String {

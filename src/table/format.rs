@@ -13,9 +13,13 @@
 use crate::error::{Error, Result};
 use crate::table::{Cell, Table};
 use clap::ValueEnum;
+use csv::{Terminator, WriterBuilder};
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer};
+use serde_json::to_writer_pretty;
+use serde_toon2::to_writer;
 use std::io::Write;
+use std::result;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, ValueEnum)]
 pub enum Format {
@@ -65,16 +69,16 @@ impl Format {
     pub fn write_table<W: Write>(self, writer: W, table: &Table) -> Result<()> {
         match self {
             Format::Csv => write_csv(writer, table),
-            Format::Json => Ok(serde_json::to_writer_pretty(writer, &SerTable(table))?),
-            Format::Toon => Ok(serde_toon2::to_writer(writer, &SerTable(table))?),
+            Format::Json => Ok(to_writer_pretty(writer, &SerTable(table))?),
+            Format::Toon => Ok(to_writer(writer, &SerTable(table))?),
         }
     }
 
     pub fn write_bundle<W: Write>(self, writer: W, tables: &[Table]) -> Result<()> {
         match self {
             Format::Csv => Err(Error::CsvBundle),
-            Format::Json => Ok(serde_json::to_writer_pretty(writer, &SerBundle(tables))?),
-            Format::Toon => Ok(serde_toon2::to_writer(writer, &SerBundle(tables))?),
+            Format::Json => Ok(to_writer_pretty(writer, &SerBundle(tables))?),
+            Format::Toon => Ok(to_writer(writer, &SerBundle(tables))?),
         }
     }
 
@@ -94,8 +98,8 @@ impl Format {
 }
 
 fn write_csv<W: Write>(writer: W, table: &Table) -> Result<()> {
-    let mut csv = csv::WriterBuilder::new()
-        .terminator(csv::Terminator::Any(b'\n'))
+    let mut csv = WriterBuilder::new()
+        .terminator(Terminator::Any(b'\n'))
         .from_writer(writer);
     csv.write_record(&table.columns)?;
     for row in &table.rows {
@@ -106,7 +110,7 @@ fn write_csv<W: Write>(writer: W, table: &Table) -> Result<()> {
 }
 
 impl Serialize for Cell {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> result::Result<S::Ok, S::Error> {
         match self {
             Cell::Null => serializer.serialize_none(),
             Cell::Bool(b) => serializer.serialize_bool(*b),
@@ -123,7 +127,7 @@ struct SerRow<'a> {
 }
 
 impl Serialize for SerRow<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> result::Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.columns.len()))?;
         for (column, cell) in self.columns.iter().zip(self.row) {
             map.serialize_entry(column, cell)?;
@@ -135,7 +139,7 @@ impl Serialize for SerRow<'_> {
 struct SerTable<'a>(&'a Table);
 
 impl Serialize for SerTable<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> result::Result<S::Ok, S::Error> {
         let mut seq = serializer.serialize_seq(Some(self.0.rows.len()))?;
         for row in &self.0.rows {
             seq.serialize_element(&SerRow {
@@ -150,7 +154,7 @@ impl Serialize for SerTable<'_> {
 struct SerBundle<'a>(&'a [Table]);
 
 impl Serialize for SerBundle<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> result::Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.0.len()))?;
         for table in self.0 {
             map.serialize_entry(table.name, &SerTable(table))?;

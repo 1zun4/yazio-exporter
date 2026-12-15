@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
+use yazio_exporter::{DEFAULT_BASE, Result, api::API_VERSION};
 
 use clap::Parser;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -73,12 +75,12 @@ struct Cli {
     #[arg(long)]
     all_days: bool,
 
-    #[arg(long, env = "YAZIO_BASE", default_value_t = yazio_exporter::DEFAULT_BASE.to_owned(), hide = true)]
+    #[arg(long, env = "YAZIO_BASE", default_value_t = DEFAULT_BASE.to_owned(), hide = true)]
     base: String,
 
     /// API version to prefix every path with. Only change this if v9 stops
     /// answering; newer versions also check `--user-agent`.
-    #[arg(long, env = "YAZIO_API_VERSION", default_value = yazio_exporter::api::API_VERSION, hide = true)]
+    #[arg(long, env = "YAZIO_API_VERSION", default_value = API_VERSION, hide = true)]
     api_version: String,
 
     /// `User-Agent` to send. Newer API versions reject unrecognised ones.
@@ -97,7 +99,7 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> yazio_exporter::Result<ExitCode> {
+async fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
 
     let mut client = Client::with_base(cli.base).api_version(&cli.api_version);
@@ -107,7 +109,7 @@ async fn run() -> yazio_exporter::Result<ExitCode> {
 
     let spinner = ProgressBar::new_spinner();
     spinner.set_message("Logging in…");
-    spinner.enable_steady_tick(std::time::Duration::from_millis(120));
+    spinner.enable_steady_tick(Duration::from_millis(120));
     client.login(&cli.email, &cli.password).await?;
     spinner.finish_and_clear();
 

@@ -6,12 +6,17 @@
 
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::env::temp_dir;
+use std::fs::{create_dir_all, remove_dir_all};
+use std::path::PathBuf;
+use std::process::id;
 use std::time::Duration;
 use tokio::join;
 use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use yazio_exporter::{Cell, Error};
-use yazio_exporter::{Client, Dataset, ExportOptions, Format, Layout, Report, dataset, export};
+use yazio_exporter::{
+    Cell, Client, Dataset, Error, ExportOptions, Format, Layout, Report, Table, dataset, export,
+};
 
 const DATE: &str = "2026-05-01";
 
@@ -20,7 +25,7 @@ async fn stub() -> MockServer {
 
     Mock::given(method("POST"))
         .and(path("/v9/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "access_token": "token", "refresh_token": "refresh"
         })))
         .mount(&server)
@@ -28,18 +33,16 @@ async fn stub() -> MockServer {
 
     Mock::given(method("GET"))
         .and(path("/v9/user/consumed-items/nutrients-daily"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::json!([{
-                "date": DATE, "energy": 250.0, "carb": 10.0, "protein": 5.0, "fat": 2.0,
-                "energy_goal": 2000.0
-            }])),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "date": DATE, "energy": 250.0, "carb": 10.0, "protein": 5.0, "fat": 2.0,
+            "energy_goal": 2000.0
+        }])))
         .mount(&server)
         .await;
 
     Mock::given(method("GET"))
         .and(path("/v9/user/consumed-items"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "products": [{
                 "id": "entry-1", "product_id": "prod-1", "date": "2026-05-01 12:00:00",
                 "daytime": "lunch", "amount": 100.0, "serving": "portion",
@@ -53,7 +56,7 @@ async fn stub() -> MockServer {
 
     Mock::given(method("GET"))
         .and(path("/v9/products/prod-1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "name": "Oats", "producer": "Acme", "base_unit": "g", "category": "cereals",
             "is_verified": true,
             "servings": [{ "serving": "portion", "amount": 100.0 }],
@@ -90,7 +93,7 @@ async fn run(server: &MockServer, datasets: BTreeSet<Dataset>) -> Report {
     .unwrap()
 }
 
-fn table<'a>(report: &'a Report, name: &str) -> &'a yazio_exporter::Table {
+fn table<'a>(report: &'a Report, name: &str) -> &'a Table {
     report.table(name).expect("table is always emitted")
 }
 
@@ -103,16 +106,10 @@ async fn exports_the_diary_with_nutrients_scaled_by_amount() {
     assert_eq!(log.rows.len(), 1);
     let at = |name: &str| log.columns.iter().position(|c| c == name).unwrap();
     // 100 g x 2.5 kcal per gram
-    assert_eq!(
-        log.rows[0][at("energy_kcal")],
-        yazio_exporter::Cell::Int(250)
-    );
-    assert_eq!(
-        log.rows[0][at("product")],
-        yazio_exporter::Cell::Str("Oats".into())
-    );
+    assert_eq!(log.rows[0][at("energy_kcal")], Cell::Int(250));
+    assert_eq!(log.rows[0][at("product")], Cell::Str("Oats".into()));
     // 0.000034 g/g x 100 g = 3.4 mg
-    assert_eq!(log.rows[0][at("iron_mg")], yazio_exporter::Cell::Num(3.4));
+    assert_eq!(log.rows[0][at("iron_mg")], Cell::Num(3.4));
 
     // matches YAZIO's own total, so nothing is flagged
     assert!(table(&report, "warnings").is_empty());
@@ -160,26 +157,21 @@ async fn reconciliation_flags_a_day_that_stops_adding_up() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v9/oauth/token"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({ "access_token": "token" })),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "access_token": "token" })))
         .mount(&server)
         .await;
     // YAZIO says 900 kcal...
     Mock::given(method("GET"))
         .and(path("/v9/user/consumed-items/nutrients-daily"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::json!([{
-                "date": DATE, "energy": 900.0, "energy_goal": 2000.0
-            }])),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "date": DATE, "energy": 900.0, "energy_goal": 2000.0
+        }])))
         .mount(&server)
         .await;
     // ...but the day's entries are empty
     Mock::given(method("GET"))
         .and(path("/v9/user/consumed-items"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "products": [], "recipe_portions": [], "simple_products": []
         })))
         .mount(&server)
@@ -189,10 +181,7 @@ async fn reconciliation_flags_a_day_that_stops_adding_up() {
     let warnings = table(&report, "warnings");
     assert_eq!(warnings.rows.len(), 1, "{:?}", warnings.rows);
     assert_eq!(report.stats.failures, 0);
-    assert_eq!(
-        warnings.rows[0][0],
-        yazio_exporter::Cell::Str("Reconcile".into())
-    );
+    assert_eq!(warnings.rows[0][0], Cell::Str("Reconcile".into()));
 }
 
 #[tokio::test]
@@ -253,13 +242,13 @@ async fn writing_a_bundle_still_produces_one_csv_file_per_table() {
     assert!(!dir.join("export.csv").exists());
     assert!(dir.join("export.toon").exists());
     assert!(!dir.join("nutrition_log.toon").exists());
-    std::fs::remove_dir_all(&dir).ok();
+    remove_dir_all(&dir).ok();
 }
 
 /// A scratch directory keyed to the test binary's pid.
-fn tempdir() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("yazio-export-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn tempdir() -> PathBuf {
+    let dir = temp_dir().join(format!("yazio-export-test-{}", id()));
+    create_dir_all(&dir).unwrap();
     dir
 }
 
@@ -336,7 +325,7 @@ async fn excluding_the_diary_does_not_flag_every_day_as_disagreeing() {
     let reconcile = warnings
         .rows
         .iter()
-        .filter(|row| matches!(row.first(), Some(yazio_exporter::Cell::Str(p)) if p == "Reconcile"))
+        .filter(|row| matches!(row.first(), Some(Cell::Str(p)) if p == "Reconcile"))
         .count();
     assert_eq!(
         reconcile, 0,
@@ -355,7 +344,7 @@ async fn an_unmodelled_entry_collection_is_reported() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v9/oauth/token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "access_token": "token", "refresh_token": "refresh"
         })))
         .mount(&server)
@@ -364,14 +353,14 @@ async fn an_unmodelled_entry_collection_is_reported() {
     // collection would never be seen.
     Mock::given(method("GET"))
         .and(path("/v9/user/consumed-items/nutrients-daily"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
             { "date": DATE, "energy": 0.0 }
         ])))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path("/v9/user/consumed-items"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "products": [],
             "recipe_portions": [],
             "simple_products": [{"type":"simple_product","date":DATE,"daytime":"lunch"}],
