@@ -1,0 +1,50 @@
+meta[1]{tool_version,api_version,from,to,generated_at,days,entries,products,warnings}:
+  null,v9,2026-05-01,2026-05-01,null,1,1,1,0
+tables[20]{name,rows,columns}:
+  nutrition_log,1,date;logged_at;meal;entry_id;source_id;product;producer;type;amount;serving;serving_quantity;ai_generated;energy_kcal;carbs_g;protein_g;fat_g;iron_mg
+  daily_summary,1,date;energy_kcal;energy_goal_kcal;carbs_g;protein_g;fat_g;steps;activity_energy_kcal;water_ml;iron_mg
+  meal_summary,1,date;meal;entry_count;energy_kcal;carbs_g;protein_g;fat_g;iron_mg
+  daily_goals,0,date;variant;energy_kcal;carbs_g;protein_g;fat_g;water_ml;steps;weight_kg
+  daily_activity,0,date;steps;activity_energy_kcal;distance_m;duration_min;source;gateway
+  exercises,0,date;kind;exercise_id;name;note;energy_kcal;duration_min;distance_m;steps;source;gateway
+  weight,0,date;logged_at;weight_kg
+  body_values,0,date;logged_at;type;value
+  feelings,0,date;note;tags
+  streak,0,date;daytimes;origin_of_recovery
+  products,1,product_id;name;producer;category;base_unit;is_verified;is_private;is_deleted;has_ean;eans;language;countries;updated_at;energy_kcal;carbs_g;protein_g;fat_g;iron_mg
+  product_servings,1,product_id;serving;amount
+  recipes,0,recipe_id;name;locale;portion_count;is_yazio_recipe;is_pro_recipe;ingredient_count
+  recipe_ingredients,0,recipe_id;position;product_id;name;producer;amount;base_unit;serving;serving_quantity;note
+  recipe_instructions,0,recipe_id;step;text
+  settings,1,setting;value
+  subscriptions,0,start;end;type;status;gateway;base_plan_id;last_status_change_at
+  fasting_history,0,session;key;start;end
+  fasting_periods,0,session;period;start_day;start_time;end_day;end_time
+  fasting_patches,0,session;period;start;end
+nutrition_log[1]{date,logged_at,meal,entry_id,source_id,product,producer,type,amount,serving,serving_quantity,ai_generated,energy_kcal,carbs_g,protein_g,fat_g,iron_mg}:
+  2026-05-01,"2026-05-01 12:00:00",lunch,entry-1,prod-1,Oats,Acme,product,100,portion,1,null,250,10,5,2,3.4
+daily_summary[1]{date,energy_kcal,energy_goal_kcal,carbs_g,protein_g,fat_g,steps,activity_energy_kcal,water_ml,iron_mg}:
+  2026-05-01,250,2000,10,5,2,null,null,null,3.4
+meal_summary[1]{date,meal,entry_count,energy_kcal,carbs_g,protein_g,fat_g,iron_mg}:
+  2026-05-01,lunch,1,250,10,5,2,3.4
+daily_goals[0]:
+daily_activity[0]:
+exercises[0]:
+weight[0]:
+body_values[0]:
+feelings[0]:
+streak[0]:
+products[1]{product_id,name,producer,category,base_unit,is_verified,is_private,is_deleted,has_ean,eans,language,countries,updated_at,energy_kcal,carbs_g,protein_g,fat_g,iron_mg}:
+  prod-1,Oats,Acme,cereals,g,true,false,false,false,null,null,null,null,2.5,0.1,0.05,0.02,0.03
+product_servings[1]{product_id,serving,amount}:
+  prod-1,portion,100
+recipes[0]:
+recipe_ingredients[0]:
+recipe_instructions[0]:
+settings[1]{setting,value}:
+  dietary_restriction,null
+subscriptions[0]:
+fasting_history[0]:
+fasting_periods[0]:
+fasting_patches[0]:
+warnings[0]:

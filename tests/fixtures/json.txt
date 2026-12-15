@@ -1,0 +1,214 @@
+{
+  "meta": [
+    {
+      "tool_version": null,
+      "api_version": "v9",
+      "from": "2026-05-01",
+      "to": "2026-05-01",
+      "generated_at": null,
+      "days": 1,
+      "entries": 1,
+      "products": 1,
+      "warnings": 0
+    }
+  ],
+  "tables": [
+    {
+      "name": "nutrition_log",
+      "rows": 1,
+      "columns": "date;logged_at;meal;entry_id;source_id;product;producer;type;amount;serving;serving_quantity;ai_generated;energy_kcal;carbs_g;protein_g;fat_g;iron_mg"
+    },
+    {
+      "name": "daily_summary",
+      "rows": 1,
+      "columns": "date;energy_kcal;energy_goal_kcal;carbs_g;protein_g;fat_g;steps;activity_energy_kcal;water_ml;iron_mg"
+    },
+    {
+      "name": "meal_summary",
+      "rows": 1,
+      "columns": "date;meal;entry_count;energy_kcal;carbs_g;protein_g;fat_g;iron_mg"
+    },
+    {
+      "name": "daily_goals",
+      "rows": 0,
+      "columns": "date;variant;energy_kcal;carbs_g;protein_g;fat_g;water_ml;steps;weight_kg"
+    },
+    {
+      "name": "daily_activity",
+      "rows": 0,
+      "columns": "date;steps;activity_energy_kcal;distance_m;duration_min;source;gateway"
+    },
+    {
+      "name": "exercises",
+      "rows": 0,
+      "columns": "date;kind;exercise_id;name;note;energy_kcal;duration_min;distance_m;steps;source;gateway"
+    },
+    {
+      "name": "weight",
+      "rows": 0,
+      "columns": "date;logged_at;weight_kg"
+    },
+    {
+      "name": "body_values",
+      "rows": 0,
+      "columns": "date;logged_at;type;value"
+    },
+    {
+      "name": "feelings",
+      "rows": 0,
+      "columns": "date;note;tags"
+    },
+    {
+      "name": "streak",
+      "rows": 0,
+      "columns": "date;daytimes;origin_of_recovery"
+    },
+    {
+      "name": "products",
+      "rows": 1,
+      "columns": "product_id;name;producer;category;base_unit;is_verified;is_private;is_deleted;has_ean;eans;language;countries;updated_at;energy_kcal;carbs_g;protein_g;fat_g;iron_mg"
+    },
+    {
+      "name": "product_servings",
+      "rows": 1,
+      "columns": "product_id;serving;amount"
+    },
+    {
+      "name": "recipes",
+      "rows": 0,
+      "columns": "recipe_id;name;locale;portion_count;is_yazio_recipe;is_pro_recipe;ingredient_count"
+    },
+    {
+      "name": "recipe_ingredients",
+      "rows": 0,
+      "columns": "recipe_id;position;product_id;name;producer;amount;base_unit;serving;serving_quantity;note"
+    },
+    {
+      "name": "recipe_instructions",
+      "rows": 0,
+      "columns": "recipe_id;step;text"
+    },
+    {
+      "name": "settings",
+      "rows": 1,
+      "columns": "setting;value"
+    },
+    {
+      "name": "subscriptions",
+      "rows": 0,
+      "columns": "start;end;type;status;gateway;base_plan_id;last_status_change_at"
+    },
+    {
+      "name": "fasting_history",
+      "rows": 0,
+      "columns": "session;key;start;end"
+    },
+    {
+      "name": "fasting_periods",
+      "rows": 0,
+      "columns": "session;period;start_day;start_time;end_day;end_time"
+    },
+    {
+      "name": "fasting_patches",
+      "rows": 0,
+      "columns": "session;period;start;end"
+    }
+  ],
+  "nutrition_log": [
+    {
+      "date": "2026-05-01",
+      "logged_at": "2026-05-01 12:00:00",
+      "meal": "lunch",
+      "entry_id": "entry-1",
+      "source_id": "prod-1",
+      "product": "Oats",
+      "producer": "Acme",
+      "type": "product",
+      "amount": 100,
+      "serving": "portion",
+      "serving_quantity": 1,
+      "ai_generated": null,
+      "energy_kcal": 250,
+      "carbs_g": 10,
+      "protein_g": 5,
+      "fat_g": 2,
+      "iron_mg": 3.4
+    }
+  ],
+  "daily_summary": [
+    {
+      "date": "2026-05-01",
+      "energy_kcal": 250,
+      "energy_goal_kcal": 2000,
+      "carbs_g": 10,
+      "protein_g": 5,
+      "fat_g": 2,
+      "steps": null,
+      "activity_energy_kcal": null,
+      "water_ml": null,
+      "iron_mg": 3.4
+    }
+  ],
+  "meal_summary": [
+    {
+      "date": "2026-05-01",
+      "meal": "lunch",
+      "entry_count": 1,
+      "energy_kcal": 250,
+      "carbs_g": 10,
+      "protein_g": 5,
+      "fat_g": 2,
+      "iron_mg": 3.4
+    }
+  ],
+  "daily_goals": [],
+  "daily_activity": [],
+  "exercises": [],
+  "weight": [],
+  "body_values": [],
+  "feelings": [],
+  "streak": [],
+  "products": [
+    {
+      "product_id": "prod-1",
+      "name": "Oats",
+      "producer": "Acme",
+      "category": "cereals",
+      "base_unit": "g",
+      "is_verified": true,
+      "is_private": false,
+      "is_deleted": false,
+      "has_ean": false,
+      "eans": null,
+      "language": null,
+      "countries": null,
+      "updated_at": null,
+      "energy_kcal": 2.5,
+      "carbs_g": 0.1,
+      "protein_g": 0.05,
+      "fat_g": 0.02,
+      "iron_mg": 0.03
+    }
+  ],
+  "product_servings": [
+    {
+      "product_id": "prod-1",
+      "serving": "portion",
+      "amount": 100
+    }
+  ],
+  "recipes": [],
+  "recipe_ingredients": [],
+  "recipe_instructions": [],
+  "settings": [
+    {
+      "setting": "dietary_restriction",
+      "value": null
+    }
+  ],
+  "subscriptions": [],
+  "fasting_history": [],
+  "fasting_periods": [],
+  "fasting_patches": [],
+  "warnings": []
+}

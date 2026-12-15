@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+use yazio_exporter::Cell;
 use yazio_exporter::{Client, Dataset, ExportOptions, Format, Layout, Report, dataset, export};
 
 const DATE: &str = "2026-05-01";
@@ -256,4 +257,28 @@ fn tempdir() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("yazio-export-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[tokio::test]
+async fn export_bytes() {
+    let server = stub().await;
+    let mut report = run(&server, diary_only()).await;
+    let meta = &mut report.tables[0];
+    for key in ["tool_version", "generated_at"] {
+        let index = meta.columns.iter().position(|name| name == key).unwrap();
+        meta.rows[0][index] = Cell::Null;
+    }
+    let mut csv = Vec::new();
+    for table in &report.tables {
+        Format::Csv.write_table(&mut csv, table).unwrap();
+    }
+    assert_eq!(csv, include_bytes!("fixtures/csv.txt"));
+    assert_eq!(
+        Format::Json.encode_bundle(&report.tables).unwrap(),
+        include_str!("fixtures/json.txt")
+    );
+    assert_eq!(
+        Format::Toon.encode_bundle(&report.tables).unwrap(),
+        include_str!("fixtures/toon.txt")
+    );
 }
