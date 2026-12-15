@@ -20,8 +20,10 @@ use serde_json::to_writer_pretty;
 use serde_toon2::to_writer;
 use std::io::Write;
 use std::result;
+use strum::IntoStaticStr;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, ValueEnum, IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
 pub enum Format {
     Csv,
     Json,
@@ -43,11 +45,7 @@ pub enum Layout {
 
 impl Format {
     pub fn extension(self) -> &'static str {
-        match self {
-            Format::Csv => "csv",
-            Format::Json => "json",
-            Format::Toon => "toon",
-        }
+        self.into()
     }
 
     /// CSV has no honest single-file representation of heterogeneous schemas.
