@@ -6,9 +6,11 @@
 
 use serde_json::json;
 use std::collections::BTreeSet;
-use wiremock::matchers::{method, path, query_param};
+use std::time::Duration;
+use tokio::join;
+use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use yazio_exporter::Cell;
+use yazio_exporter::{Cell, Error};
 use yazio_exporter::{Client, Dataset, ExportOptions, Format, Layout, Report, dataset, export};
 
 const DATE: &str = "2026-05-01";
@@ -447,4 +449,42 @@ async fn activity_on_days_without_food_reaches_both_summaries() {
         [Cell::Int(1234), Cell::Int(44)]
     );
     assert_eq!(table(&report, "exercises").rows.len(), 1);
+}
+
+#[tokio::test]
+async fn concurrent_expirations_share_one_refresh() {
+    let server = stub().await;
+    Mock::given(path("/v9/user"))
+        .and(header("authorization", "Bearer token"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    Mock::given(path("/v9/oauth/token"))
+        .and(body_partial_json(json!({"grant_type":"refresh_token"})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(40))
+                .set_body_json(json!({"access_token":"new"})),
+        )
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/v9/user"))
+        .and(header("authorization", "Bearer new"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"registration_date":DATE})))
+        .mount(&server)
+        .await;
+    let client = Client::with_base(server.uri());
+    client.login("user@example.com", "secret").await.unwrap();
+    let (a, b) = join!(client.user(), client.user());
+    assert!(a.is_ok() && b.is_ok());
+}
+
+#[test]
+fn csv_bundle_returns_an_error() {
+    assert!(matches!(
+        Format::Csv.encode_bundle(&[]),
+        Err(Error::CsvBundle)
+    ));
 }

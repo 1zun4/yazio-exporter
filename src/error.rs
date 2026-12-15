@@ -4,6 +4,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, Error)]
 pub enum Error {
+    #[error("CSV requires one file per table")]
+    CsvBundle,
+
     #[error("incorrect email or password")]
     InvalidCredentials,
 
