@@ -10,7 +10,7 @@
 //! whose key set matches the first element's. [`Table`] satisfies all three by
 //! construction: cells are scalar-only and every row carries every column.
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::table::{Cell, Table};
 use clap::ValueEnum;
 use serde::ser::{SerializeMap, SerializeSeq};
@@ -72,7 +72,7 @@ impl Format {
 
     pub fn write_bundle<W: Write>(self, writer: W, tables: &[Table]) -> Result<()> {
         match self {
-            Format::Csv => unreachable!("csv bundles are resolved to per-table files"),
+            Format::Csv => Err(Error::CsvBundle),
             Format::Json => Ok(serde_json::to_writer_pretty(writer, &SerBundle(tables))?),
             Format::Toon => Ok(serde_toon2::to_writer(writer, &SerBundle(tables))?),
         }

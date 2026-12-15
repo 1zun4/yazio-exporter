@@ -15,7 +15,7 @@ use futures::stream::{self, StreamExt};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::future::Future;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime};
@@ -77,12 +77,14 @@ impl Report {
                     let path = dir.join(format!("{}.{}", table.name, format.extension()));
                     let mut writer = BufWriter::new(File::create(path)?);
                     format.write_table(&mut writer, table)?;
+                    writer.flush()?;
                 }
             }
             if bundle {
                 let path = dir.join(format!("export.{}", format.extension()));
                 let mut writer = BufWriter::new(File::create(path)?);
                 format.write_bundle(&mut writer, &self.tables)?;
+                writer.flush()?;
             }
         }
         Ok(())
@@ -360,7 +362,7 @@ pub async fn export(
     // the index goes first so a reader meets the schema before the data, and
     // it is built before the meta/warnings tables are appended to itself
     let index = tables_table(&tables);
-    tables.insert(0, meta_table(&from, &to, &stats));
+    tables.insert(0, meta_table(client.version(), &from, &to, &stats));
     tables.insert(1, index);
     tables.push(warnings.into_table());
 
@@ -537,7 +539,7 @@ where
     out
 }
 
-fn meta_table(from: &str, to: &str, stats: &Stats) -> Table {
+fn meta_table(version: &str, from: &str, to: &str, stats: &Stats) -> Table {
     let mut builder = TableBuilder::new(
         "meta",
         [
@@ -554,7 +556,7 @@ fn meta_table(from: &str, to: &str, stats: &Stats) -> Table {
     );
     builder.push(vec![
         Cell::Str(env!("CARGO_PKG_VERSION").to_owned()),
-        Cell::Str(crate::api::API_VERSION.to_owned()),
+        Cell::Str(version.to_owned()),
         Cell::Str(from.to_owned()),
         Cell::Str(to.to_owned()),
         Cell::Str(now()),
@@ -1049,6 +1051,9 @@ fn date_range(from: &str, to: &str) -> Result<Vec<String>> {
     let mut date = start;
     while date <= end {
         dates.push(date.format(DATE).expect("date formatting is infallible"));
+        if date == end {
+            break;
+        }
         date = date.next_day().expect("date range stays in bounds");
     }
     Ok(dates)
@@ -1157,6 +1162,10 @@ mod tests {
 
     #[test]
     fn date_range_is_inclusive_and_crosses_month_and_leap_boundaries() {
+        assert_eq!(
+            date_range("9999-12-31", "9999-12-31").unwrap(),
+            ["9999-12-31"]
+        );
         assert_eq!(
             date_range("2026-05-01", "2026-05-01").unwrap(),
             ["2026-05-01"]

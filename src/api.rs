@@ -72,7 +72,7 @@ impl Client {
         Ok(self)
     }
 
-    fn version(&self) -> &str {
+    pub(crate) fn version(&self) -> &str {
         &self.version
     }
 
@@ -95,7 +95,10 @@ impl Client {
                 "grant_type": "password",
             }))
             .await?;
-        self.store(token).await;
+        *self.tokens.write().await = Tokens {
+            access: Some(token.access_token),
+            refresh: token.refresh_token,
+        };
         Ok(())
     }
 
@@ -123,28 +126,20 @@ impl Client {
         decode("login", &resp.text().await?)
     }
 
-    async fn store(&self, token: Token) {
-        let mut tokens = self.tokens.write().await;
-        tokens.access = Some(token.access_token);
-        // YAZIO does not always return a new refresh token; keep the old one
-        tokens.refresh = token.refresh_token.or(tokens.refresh.take());
-    }
-
     /// Exchanges the refresh token for a new access token.
     ///
     /// A full-history export makes thousands of requests over many minutes, so
     /// outliving the access token is routine rather than exotic. Returns
     /// `false` when there is nothing to refresh with.
     async fn refresh(&self, stale: Option<String>) -> Result<bool> {
-        let tokens = self.tokens.write().await;
+        let mut tokens = self.tokens.write().await;
         // another task may have refreshed while this one waited for the lock
         if tokens.access.is_some() && tokens.access != stale {
             return Ok(true);
         }
-        let Some(refresh) = tokens.refresh.clone() else {
+        let Some(refresh) = &tokens.refresh else {
             return Ok(false);
         };
-        drop(tokens);
 
         let (client_id, client_secret) = self.oauth_credentials();
         let token = self
@@ -155,7 +150,9 @@ impl Client {
                 "grant_type": "refresh_token",
             }))
             .await?;
-        self.store(token).await;
+        tokens.access = Some(token.access_token);
+        // YAZIO does not always return a new refresh token; keep the old one
+        tokens.refresh = token.refresh_token.or(tokens.refresh.take());
         Ok(true)
     }
 
