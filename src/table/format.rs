@@ -13,9 +13,13 @@
 use crate::error::{Error, Result};
 use crate::table::{Cell, Table};
 use clap::ValueEnum;
+use csv::{Terminator, WriterBuilder};
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer};
+use serde_json::to_writer_pretty;
+use serde_toon2::to_writer;
 use std::io::Write;
+use std::result;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, ValueEnum)]
 pub enum Format {
@@ -65,16 +69,16 @@ impl Format {
     pub fn write_table<W: Write>(self, writer: W, table: &Table) -> Result<()> {
         match self {
             Format::Csv => write_csv(writer, table),
-            Format::Json => Ok(serde_json::to_writer_pretty(writer, &SerTable(table))?),
-            Format::Toon => Ok(serde_toon2::to_writer(writer, &SerTable(table))?),
+            Format::Json => Ok(to_writer_pretty(writer, &SerTable(table))?),
+            Format::Toon => Ok(to_writer(writer, &SerTable(table))?),
         }
     }
 
     pub fn write_bundle<W: Write>(self, writer: W, tables: &[Table]) -> Result<()> {
         match self {
             Format::Csv => Err(Error::CsvBundle),
-            Format::Json => Ok(serde_json::to_writer_pretty(writer, &SerBundle(tables))?),
-            Format::Toon => Ok(serde_toon2::to_writer(writer, &SerBundle(tables))?),
+            Format::Json => Ok(to_writer_pretty(writer, &SerBundle(tables))?),
+            Format::Toon => Ok(to_writer(writer, &SerBundle(tables))?),
         }
     }
 
@@ -94,8 +98,8 @@ impl Format {
 }
 
 fn write_csv<W: Write>(writer: W, table: &Table) -> Result<()> {
-    let mut csv = csv::WriterBuilder::new()
-        .terminator(csv::Terminator::Any(b'\n'))
+    let mut csv = WriterBuilder::new()
+        .terminator(Terminator::Any(b'\n'))
         .from_writer(writer);
     csv.write_record(&table.columns)?;
     for row in &table.rows {
@@ -106,7 +110,7 @@ fn write_csv<W: Write>(writer: W, table: &Table) -> Result<()> {
 }
 
 impl Serialize for Cell {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> result::Result<S::Ok, S::Error> {
         match self {
             Cell::Null => serializer.serialize_none(),
             Cell::Bool(b) => serializer.serialize_bool(*b),
@@ -123,7 +127,7 @@ struct SerRow<'a> {
 }
 
 impl Serialize for SerRow<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> result::Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.columns.len()))?;
         for (column, cell) in self.columns.iter().zip(self.row) {
             map.serialize_entry(column, cell)?;
@@ -135,7 +139,7 @@ impl Serialize for SerRow<'_> {
 struct SerTable<'a>(&'a Table);
 
 impl Serialize for SerTable<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> result::Result<S::Ok, S::Error> {
         let mut seq = serializer.serialize_seq(Some(self.0.rows.len()))?;
         for row in &self.0.rows {
             seq.serialize_element(&SerRow {
@@ -150,7 +154,7 @@ impl Serialize for SerTable<'_> {
 struct SerBundle<'a>(&'a [Table]);
 
 impl Serialize for SerBundle<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> result::Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.0.len()))?;
         for table in self.0 {
             map.serialize_entry(table.name, &SerTable(table))?;
@@ -160,82 +164,5 @@ impl Serialize for SerBundle<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::table::TableBuilder;
-
-    fn sample() -> Table {
-        let mut builder = TableBuilder::new("sample", ["date", "meal", "energy_kcal", "note"]);
-        builder.push(vec![
-            Cell::Str("2026-05-01".into()),
-            Cell::Str("dinner".into()),
-            Cell::Int(200),
-            Cell::Null,
-        ]);
-        builder.push(vec![
-            Cell::Str("2026-05-02".into()),
-            Cell::Str("lunch".into()),
-            Cell::Num(150.5),
-            Cell::Bool(true),
-        ]);
-        builder.finish()
-    }
-
-    #[test]
-    fn csv_writes_header_then_rows() {
-        assert_eq!(
-            Format::Csv.encode_table(&sample()).unwrap(),
-            "date,meal,energy_kcal,note\n2026-05-01,dinner,200,\n2026-05-02,lunch,150.5,true\n"
-        );
-    }
-
-    #[test]
-    fn csv_writes_a_header_even_with_no_rows() {
-        let table = TableBuilder::new("empty", ["a", "b"]).finish();
-        assert_eq!(Format::Csv.encode_table(&table).unwrap(), "a,b\n");
-    }
-
-    #[test]
-    fn json_keeps_columns_in_order() {
-        let json = Format::Json.encode_table(&sample()).unwrap();
-        let first = json.find("\"date\"").unwrap();
-        let second = json.find("\"meal\"").unwrap();
-        let third = json.find("\"energy_kcal\"").unwrap();
-        assert!(
-            first < second && second < third,
-            "columns reordered: {json}"
-        );
-        assert!(json.contains("\"note\": null"));
-    }
-
-    /// The load-bearing test: if serde_toon2 ever stops recognising our rows as
-    /// tabular it degrades to a much larger nested form, silently. Assert the
-    /// exact string so that change fails the build.
-    #[test]
-    fn toon_uses_the_tabular_form() {
-        assert_eq!(
-            Format::Toon.encode_table(&sample()).unwrap(),
-            "[2]{date,meal,energy_kcal,note}:\n  \
-             2026-05-01,dinner,200,null\n  \
-             2026-05-02,lunch,150.5,true"
-        );
-    }
-
-    #[test]
-    fn toon_bundle_nests_a_tabular_block_per_table() {
-        let toon = Format::Toon.encode_bundle(&[sample()]).unwrap();
-        assert!(
-            toon.starts_with("sample[2]{date,meal,energy_kcal,note}:"),
-            "bundle is not tabular: {toon}"
-        );
-    }
-
-    #[test]
-    fn bundle_layout_falls_back_to_files_for_csv() {
-        assert_eq!(Format::Csv.resolve(Layout::Bundle), (true, false));
-        assert_eq!(Format::Json.resolve(Layout::Bundle), (false, true));
-        assert_eq!(Format::Csv.resolve(Layout::Auto), (true, false));
-        assert_eq!(Format::Toon.resolve(Layout::Auto), (false, true));
-        assert_eq!(Format::Toon.resolve(Layout::Both), (true, true));
-    }
-}
+#[path = "../tests/table/format.rs"]
+mod tests;

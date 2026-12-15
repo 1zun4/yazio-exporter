@@ -1,7 +1,10 @@
+pub mod model;
+
 use crate::error::{Error, Result};
 use crate::model::*;
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
+use serde_json::{Value, from_str, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -87,7 +90,7 @@ impl Client {
     pub async fn login(&self, email: &str, password: &str) -> Result<()> {
         let (client_id, client_secret) = self.oauth_credentials();
         let token = self
-            .token_request(serde_json::json!({
+            .token_request(json!({
                 "client_id": client_id,
                 "client_secret": client_secret,
                 "username": email,
@@ -102,7 +105,7 @@ impl Client {
         Ok(())
     }
 
-    async fn token_request(&self, body: serde_json::Value) -> Result<Token> {
+    async fn token_request(&self, body: Value) -> Result<Token> {
         let version = self.version();
         let resp = self
             .http
@@ -143,7 +146,7 @@ impl Client {
 
         let (client_id, client_secret) = self.oauth_credentials();
         let token = self
-            .token_request(serde_json::json!({
+            .token_request(json!({
                 "client_id": client_id,
                 "client_secret": client_secret,
                 "refresh_token": refresh,
@@ -365,5 +368,5 @@ impl Default for Client {
 }
 
 fn decode<T: DeserializeOwned>(endpoint: &'static str, body: &str) -> Result<T> {
-    serde_json::from_str(body).map_err(|source| Error::Decode { endpoint, source })
+    from_str(body).map_err(|source| Error::Decode { endpoint, source })
 }
