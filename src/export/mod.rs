@@ -14,11 +14,9 @@ use crate::model::{
 use crate::table::{Cell, Table, TableBuilder};
 use dataset::Dataset;
 use diary::{daily_rows, meal_rows, nutrition_entries, nutrition_table, recipe_tables, reconcile};
-use fetch::{Warnings, tables_table};
-use futures_util::stream::{self, StreamExt};
+use fetch::{Batch, Warnings, tables_table};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{File, create_dir_all};
-use std::future::Future;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use time::format_description::FormatItem;
@@ -145,22 +143,20 @@ pub async fn export(
     } else {
         daily.iter().map(|d| d.date.clone()).collect()
     };
-    let workers = opts.concurrency;
+    let mut requests = Batch {
+        concurrency: opts.concurrency,
+        progress: &mut progress,
+        warnings: &mut warnings,
+    };
 
     // The diary is by far the most expensive thing here - one request per
     // logged day, plus one per distinct product and recipe - so a selection
     // that does not include it must not pay for it. `--include weight` used to
     // issue thousands of requests to produce one table.
     let consumed = if opts.wants(Dataset::Diary) {
-        fetch_map(
-            &dates,
-            workers,
-            "Food logs",
-            &mut progress,
-            &mut warnings,
-            |date| async move { (date.clone(), client.consumed(&date).await) },
-        )
-        .await
+        requests
+            .fetch(&dates, "Food logs", |key| client.consumed(key))
+            .await
     } else {
         HashMap::new()
     };
@@ -178,15 +174,9 @@ pub async fn export(
     } else {
         Vec::new()
     };
-    let products = fetch_map(
-        &product_ids,
-        workers,
-        "Products",
-        &mut progress,
-        &mut warnings,
-        |id| async move { (id.clone(), client.product(&id).await) },
-    )
-    .await;
+    let products = requests
+        .fetch(&product_ids, "Products", |key| client.product(key))
+        .await;
 
     let recipe_ids: Vec<String> = if opts.wants(Dataset::Recipes) {
         consumed
@@ -198,22 +188,16 @@ pub async fn export(
     } else {
         Vec::new()
     };
-    let recipes = fetch_map(
-        &recipe_ids,
-        workers,
-        "Recipes",
-        &mut progress,
-        &mut warnings,
-        |id| async move { (id.clone(), client.recipe(&id).await) },
-    )
-    .await;
+    let recipes = requests
+        .fetch(&recipe_ids, "Recipes", |key| client.recipe(key))
+        .await;
 
-    progress(Progress {
+    (requests.progress)(Progress {
         phase: "Account",
         done: 0,
         total: 1,
     });
-    let account = fetch_account(client, opts, &from, &to, &mut warnings).await;
+    let account = fetch_account(client, opts, &from, &to, requests.warnings).await;
 
     let exercises = if opts.wants(Dataset::Activity) {
         let activity_dates: Vec<_> = dates_all
@@ -223,66 +207,38 @@ pub async fn export(
             })
             .cloned()
             .collect();
-        fetch_map(
-            &activity_dates,
-            workers,
-            "Activity",
-            &mut progress,
-            &mut warnings,
-            |date| async move { (date.clone(), client.exercises(&date).await) },
-        )
-        .await
+        requests
+            .fetch(&activity_dates, "Activity", |key| client.exercises(key))
+            .await
     } else {
         HashMap::new()
     };
 
     let water = if opts.wants(Dataset::Water) {
-        fetch_map(
-            &dates,
-            workers,
-            "Water",
-            &mut progress,
-            &mut warnings,
-            |date| async move { (date.clone(), client.water(&date).await) },
-        )
-        .await
+        requests
+            .fetch(&dates, "Water", |key| client.water(key))
+            .await
     } else {
         HashMap::new()
     };
 
     let goals = if opts.wants(Dataset::Goals) {
-        fetch_map(
-            &dates,
-            workers,
-            "Goals",
-            &mut progress,
-            &mut warnings,
-            |date| async move {
-                let pair = async {
-                    Ok((
-                        client.goals(&date).await?,
-                        client.goals_unmodified(&date).await?,
-                    ))
-                }
-                .await;
-                (date.clone(), pair)
-            },
-        )
-        .await
+        requests
+            .fetch(&dates, "Goals", |date| async move {
+                Ok((
+                    client.goals(date).await?,
+                    client.goals_unmodified(date).await?,
+                ))
+            })
+            .await
     } else {
         HashMap::new()
     };
 
     let feelings = if opts.wants(Dataset::Feelings) {
-        fetch_map(
-            &dates,
-            workers,
-            "Feelings",
-            &mut progress,
-            &mut warnings,
-            |date| async move { (date.clone(), client.feeling(&date).await) },
-        )
-        .await
+        requests
+            .fetch(&dates, "Feelings", |key| client.feeling(key))
+            .await
     } else {
         HashMap::new()
     };
@@ -387,24 +343,6 @@ struct Account {
     weight: Vec<BodyValue>,
 }
 
-/// Runs a request, recording a failure and yielding the fallback rather than
-/// aborting the whole export for one endpoint.
-async fn optional<T>(
-    task: impl Future<Output = Result<T>>,
-    phase: &'static str,
-    key: &str,
-    warnings: &mut Warnings,
-    fallback: T,
-) -> T {
-    match task.await {
-        Ok(value) => value,
-        Err(error) => {
-            warnings.record(phase, key, &error);
-            fallback
-        }
-    }
-}
-
 async fn fetch_account(
     client: &Client,
     opts: &ExportOptions,
@@ -423,75 +361,36 @@ async fn fetch_account(
                 None
             }
         };
-        account.settings = optional(
-            client.settings(),
-            "Account",
-            "settings",
-            warnings,
-            Settings::default(),
-        )
-        .await;
-        account.preferences = optional(
-            client.dietary_preferences(),
-            "Account",
-            "dietary-preferences",
-            warnings,
-            DietaryPreferences::default(),
-        )
-        .await;
-        account.subscriptions = optional(
-            client.subscriptions(),
-            "Account",
-            "subscription",
-            warnings,
-            Vec::new(),
-        )
-        .await;
+        account.settings = warnings.account("settings", client.settings()).await;
+        account.preferences = warnings
+            .account("dietary-preferences", client.dietary_preferences())
+            .await;
+        account.subscriptions = warnings
+            .account("subscription", client.subscriptions())
+            .await;
     }
 
     if opts.wants(Dataset::Streak) {
-        account.streak = optional(
-            client.streak(),
-            "Account",
-            "streak",
-            warnings,
-            HashMap::new(),
-        )
-        .await;
+        account.streak = warnings.account("streak", client.streak()).await;
     }
 
     if opts.wants(Dataset::Fasting) {
-        account.fasting = optional(
-            client.fasting_history(),
-            "Account",
-            "fasting-countdowns/history",
-            warnings,
-            Vec::new(),
-        )
-        .await;
+        account.fasting = warnings
+            .account("fasting-countdowns/history", client.fasting_history())
+            .await;
     }
 
     if opts.wants(Dataset::Activity) {
-        let summary = optional(
-            client.exercise_summary(from, to),
-            "Account",
-            "exercises/summary-daily",
-            warnings,
-            Vec::new(),
-        )
-        .await;
+        let summary = warnings
+            .account("exercises/summary-daily", client.exercise_summary(from, to))
+            .await;
         account.exercise_summary = summary.into_iter().map(|s| (s.date.clone(), s)).collect();
     }
 
     if opts.wants(Dataset::Weight) {
-        account.weight = optional(
-            client.body_values("weight", from, to),
-            "Account",
-            "bodyvalues/weight",
-            warnings,
-            Vec::new(),
-        )
-        .await;
+        account.weight = warnings
+            .account("bodyvalues/weight", client.body_values("weight", from, to))
+            .await;
         account.weight.sort_by(|a, b| a.date.cmp(&b.date));
     }
 
@@ -506,42 +405,6 @@ async fn registration_date(client: &Client) -> Result<String> {
         .next()
         .unwrap_or_default()
         .to_owned())
-}
-
-async fn fetch_map<T, Fut>(
-    keys: &[String],
-    concurrency: usize,
-    phase: &'static str,
-    progress: &mut impl FnMut(Progress),
-    warnings: &mut Warnings,
-    request: impl Fn(String) -> Fut,
-) -> HashMap<String, T>
-where
-    Fut: Future<Output = (String, Result<T>)>,
-{
-    let total = keys.len();
-    progress(Progress {
-        phase,
-        done: 0,
-        total,
-    });
-    let mut stream = stream::iter(keys.iter().cloned())
-        .map(&request)
-        .buffer_unordered(concurrency.max(1));
-
-    let mut out = HashMap::new();
-    let mut done = 0;
-    while let Some((key, result)) = stream.next().await {
-        done += 1;
-        progress(Progress { phase, done, total });
-        match result {
-            Ok(value) => {
-                out.insert(key, value);
-            }
-            Err(error) => warnings.record(phase, &key, &error),
-        }
-    }
-    out
 }
 
 fn meta_table(version: &str, from: &str, to: &str, stats: &Stats) -> Table {

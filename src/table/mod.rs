@@ -204,7 +204,7 @@ pub fn from_json_array(name: &'static str, values: &[Value]) -> Table {
     builder.finish()
 }
 
-fn cell_from_json(value: Option<&Value>) -> Cell {
+pub(crate) fn cell_from_json(value: Option<&Value>) -> Cell {
     match value {
         None | Some(Value::Null) => Cell::Null,
         Some(Value::Bool(b)) => Cell::Bool(*b),
