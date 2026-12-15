@@ -164,7 +164,9 @@ async fn run() -> yazio_exporter::Result<ExitCode> {
     report.write_to_dir(&cli.out, &cli.format, cli.layout)?;
 
     let stats = report.stats;
-    if stats.days == 0 {
+    if !opts.datasets.contains(&Dataset::Diary) {
+        println!("Exported selected datasets to {}/", cli.out.display());
+    } else if stats.days == 0 {
         println!("No logged days found in the selected range.");
     } else {
         println!(

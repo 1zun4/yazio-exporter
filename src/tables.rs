@@ -146,18 +146,17 @@ pub fn activity(
     for date in dates {
         let range = summary.get(date);
         let activity = exercises.get(date).and_then(|e| e.activity.as_ref());
-        if range.is_none() && activity.is_none() {
-            continue;
+        if range.is_some() || activity.is_some() {
+            daily.push(vec![
+                Cell::Str(date.clone()),
+                Cell::opt_num(range.map(|r| r.steps).or(activity.map(|a| a.steps))),
+                Cell::opt_num(range.map(|r| r.energy).or(activity.map(|a| a.energy))),
+                Cell::opt_num(activity.map(|a| a.distance)),
+                Cell::opt_num(range.map(|r| r.duration).or(activity.map(|a| a.duration))),
+                Cell::opt_str(activity.and_then(|a| a.source.clone())),
+                Cell::opt_str(activity.and_then(|a| a.gateway.clone())),
+            ]);
         }
-        daily.push(vec![
-            Cell::Str(date.clone()),
-            Cell::opt_num(range.map(|r| r.steps).or(activity.map(|a| a.steps))),
-            Cell::opt_num(range.map(|r| r.energy).or(activity.map(|a| a.energy))),
-            Cell::opt_num(activity.map(|a| a.distance)),
-            Cell::opt_num(range.map(|r| r.duration).or(activity.map(|a| a.duration))),
-            Cell::opt_str(activity.and_then(|a| a.source.clone())),
-            Cell::opt_str(activity.and_then(|a| a.gateway.clone())),
-        ]);
 
         let Some(log) = exercises.get(date) else {
             continue;
