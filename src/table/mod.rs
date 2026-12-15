@@ -6,11 +6,18 @@
 
 pub mod format;
 
+use o2o::o2o;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// A single scalar value. Deliberately has no composite variant.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, o2o)]
+#[from_owned(bool|return Self::Bool(@))]
+#[from_owned(i64|return Self::Int(@))]
+#[from_owned(usize|return Self::Int(@ as i64))]
+#[from_owned(f64|return Self::num(@))]
+#[from_ref(str|return Self::Str(@.to_owned()))]
+#[from_owned(String|return Self::Str(@))]
 pub enum Cell {
     Null,
     Bool(bool),
@@ -94,42 +101,6 @@ fn round(value: f64, decimals: i32) -> f64 {
 fn significant(value: f64, digits: i32) -> f64 {
     let magnitude = value.abs().log10().floor() as i32;
     round(value, digits - 1 - magnitude)
-}
-
-impl From<bool> for Cell {
-    fn from(v: bool) -> Cell {
-        Cell::Bool(v)
-    }
-}
-
-impl From<i64> for Cell {
-    fn from(v: i64) -> Cell {
-        Cell::Int(v)
-    }
-}
-
-impl From<usize> for Cell {
-    fn from(v: usize) -> Cell {
-        Cell::Int(v as i64)
-    }
-}
-
-impl From<f64> for Cell {
-    fn from(v: f64) -> Cell {
-        Cell::num(v)
-    }
-}
-
-impl From<&str> for Cell {
-    fn from(v: &str) -> Cell {
-        Cell::Str(v.to_owned())
-    }
-}
-
-impl From<String> for Cell {
-    fn from(v: String) -> Cell {
-        Cell::Str(v)
-    }
 }
 
 impl<T: Into<Cell>> From<Option<T>> for Cell {
