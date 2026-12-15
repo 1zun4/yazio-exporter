@@ -112,7 +112,20 @@ pub async fn export(
         total: 1,
     });
     let mut warnings = Warnings::default();
-    let mut daily = client.daily_nutrients(&from, &to).await?;
+    let mut daily = if [
+        Dataset::Diary,
+        Dataset::Goals,
+        Dataset::Feelings,
+        Dataset::Water,
+        Dataset::Activity,
+    ]
+    .into_iter()
+    .any(|dataset| opts.wants(dataset))
+    {
+        client.daily_nutrients(&from, &to).await?
+    } else {
+        Vec::new()
+    };
     daily.sort_by(|a, b| a.date.cmp(&b.date));
 
     // Every day in the requested range gets a row, so a day with steps but no
@@ -188,9 +201,23 @@ pub async fn export(
     )
     .await;
 
+    progress(Progress {
+        phase: "Account",
+        done: 0,
+        total: 1,
+    });
+    let account = fetch_account(client, opts, &from, &to, &mut warnings).await;
+
     let exercises = if opts.wants(Dataset::Activity) {
+        let activity_dates: Vec<_> = dates_all
+            .iter()
+            .filter(|date| {
+                account.exercise_summary.contains_key(*date) || dates.binary_search(date).is_ok()
+            })
+            .cloned()
+            .collect();
         fetch_map(
-            &dates,
+            &activity_dates,
             workers,
             "Activity",
             &mut progress,
@@ -253,14 +280,6 @@ pub async fn export(
         HashMap::new()
     };
 
-    // Everything below costs one request regardless of range length.
-    progress(Progress {
-        phase: "Account",
-        done: 0,
-        total: 1,
-    });
-    let account = fetch_account(client, opts, &from, &to, &mut warnings).await;
-
     progress(Progress {
         phase: "Writing files",
         done: 0,
@@ -270,9 +289,31 @@ pub async fn export(
     // Without the diary there is nothing to reconcile against, and comparing
     // YAZIO's totals to an empty entry list would flag every single day.
     if opts.wants(Dataset::Diary) {
-        reconcile(&daily, &entries, &mut warnings);
+        let complete: Vec<_> = daily
+            .iter()
+            .filter(|day| {
+                consumed.get(&day.date).is_some_and(|items| {
+                    items
+                        .products
+                        .iter()
+                        .all(|p| products.contains_key(&p.product_id))
+                        && items
+                            .recipe_portions
+                            .iter()
+                            .all(|r| recipes.contains_key(&r.recipe_id))
+                })
+            })
+            .collect();
+        reconcile(&complete, &entries, &mut warnings);
     }
-    let summary = daily_rows(&dates_all, &daily, &entries, &exercises, &water);
+    let summary = daily_rows(
+        &dates_all,
+        &daily,
+        &entries,
+        &exercises,
+        &account.exercise_summary,
+        &water,
+    );
     let meals = meal_rows(&entries);
     let (recipe_meta, recipe_ingredients, recipe_instructions) = recipe_tables(&recipes);
 
@@ -364,6 +405,7 @@ async fn fetch_account(
     to: &str,
     warnings: &mut Warnings,
 ) -> Account {
+    // Everything below costs one request regardless of range length.
     let mut account = Account::default();
 
     if opts.wants(Dataset::Account) {
@@ -631,7 +673,11 @@ fn nutrition_entries(
         unknown_collections.extend(items.unknown_collections().map(str::to_owned));
         for entry in &items.simple_products {
             unknown_nutrients.extend(NutrientVec::unknown_keys(&entry.nutrients));
-            unknown_fields.extend(entry.extra.keys().cloned());
+            for (key, value) in &entry.extra {
+                if key != "type" || value != "simple_product" {
+                    unknown_fields.insert(key.clone());
+                }
+            }
             rows.push(simple_row(date, entry));
         }
         for entry in &items.recipe_portions {
@@ -842,7 +888,7 @@ fn recipe_tables(recipes: &HashMap<String, Recipe>) -> (Table, Table, Table) {
 /// This is the cheapest possible check that the whole export is right: if a
 /// product is scaled wrongly, a recipe is misread, or a fetch quietly failed,
 /// the day it happened on stops adding up.
-fn reconcile(daily: &[DailyNutrients], entries: &[NutritionRow], warnings: &mut Warnings) {
+fn reconcile(daily: &[&DailyNutrients], entries: &[NutritionRow], warnings: &mut Warnings) {
     let energy = crate::nutrient::index_of("energy.energy").expect("energy is a known nutrient");
     let computed = totals_by(entries, |row| row.date.as_str());
     let mut off = 0;
@@ -895,6 +941,7 @@ fn daily_rows(
     daily: &[DailyNutrients],
     entries: &[NutritionRow],
     exercises: &HashMap<String, Exercises>,
+    summary: &HashMap<String, ExerciseSummary>,
     water: &HashMap<String, Water>,
 ) -> Table {
     let computed = totals_by(entries, |row| row.date.as_str());
@@ -925,7 +972,8 @@ fn daily_rows(
     for date in dates {
         let day = totals.get(date.as_str());
         // null, not zero, where the day was never fetched or nothing was logged
-        let activity = exercises.get(date).map(|e| e.activity.as_ref());
+        let activity = exercises.get(date).and_then(|e| e.activity.as_ref());
+        let range = summary.get(date);
         builder.push(
             vec![
                 Cell::Str(date.clone()),
@@ -934,8 +982,8 @@ fn daily_rows(
                 Cell::opt_num(day.map(|d| d.carb)),
                 Cell::opt_num(day.map(|d| d.protein)),
                 Cell::opt_num(day.map(|d| d.fat)),
-                Cell::opt_num(activity.map(|a| a.map_or(0.0, |a| a.steps))),
-                Cell::opt_num(activity.map(|a| a.map_or(0.0, |a| a.energy))),
+                Cell::opt_num(range.map(|r| r.steps).or(activity.map(|a| a.steps))),
+                Cell::opt_num(range.map(|r| r.energy).or(activity.map(|a| a.energy))),
                 Cell::opt_num(water.get(date).map(|w| w.water_intake)),
             ],
             computed
@@ -1089,7 +1137,14 @@ mod tests {
         let tables = [
             nutrition_table(&[entry("2026-05-01", "lunch", 1.0)]),
             meal_rows(&[entry("2026-05-01", "lunch", 1.0)]),
-            daily_rows(&[], &[], &[], &HashMap::new(), &HashMap::new()),
+            daily_rows(
+                &[],
+                &[],
+                &[],
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+            ),
         ];
         for table in tables {
             assert!(
@@ -1125,7 +1180,14 @@ mod tests {
             energy_goal: 2000.0,
         };
         let dates = date_range("2026-05-01", "2026-05-03").unwrap();
-        let table = daily_rows(&dates, &[logged], &[], &HashMap::new(), &HashMap::new());
+        let table = daily_rows(
+            &dates,
+            &[logged],
+            &[],
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
         assert_eq!(table.rows.len(), 3);
         // the untouched days are null rather than a fabricated zero
         assert_eq!(table.rows[0][1], Cell::Null);

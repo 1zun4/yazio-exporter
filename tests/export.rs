@@ -4,6 +4,7 @@
 //! missing record is not a failure, a failing one is recorded rather than
 //! swallowed, and every table still encodes to TOON's compact tabular form.
 
+use serde_json::json;
 use std::collections::BTreeSet;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -300,7 +301,7 @@ async fn a_selection_without_the_diary_does_not_fetch_it() {
         .await
         .unwrap_or_default()
         .iter()
-        .filter(|r| r.url.path().contains("consumed-items") && !r.url.path().contains("nutrients"))
+        .filter(|r| r.url.path().contains("consumed-items"))
         .count();
     assert_eq!(consumed_requests, 0, "the diary was fetched anyway");
 
@@ -371,7 +372,7 @@ async fn an_unmodelled_entry_collection_is_reported() {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "products": [],
             "recipe_portions": [],
-            "simple_products": [],
+            "simple_products": [{"type":"simple_product","date":DATE,"daytime":"lunch"}],
             // The shape of a kind YAZIO might add tomorrow.
             "meal_kits": [{ "id": "mk-1", "date": "2026-05-01 12:00:00" }],
             // Empty ones are not worth reporting.
@@ -383,6 +384,7 @@ async fn an_unmodelled_entry_collection_is_reported() {
     let report = run(&server, dataset::resolve(&[Dataset::Diary], &[]).0).await;
     let warnings = table(&report, "warnings");
     let text = format!("{:?}", warnings.rows);
+    assert!(!text.contains("unmodelled field"));
     assert!(
         text.contains("meal_kits"),
         "unmodelled collection not reported: {text}"
@@ -404,4 +406,45 @@ async fn reconciliation_notes_are_not_counted_as_failures() {
     // The stub's day reconciles, so start from a run that is clean either way.
     assert_eq!(report.stats.failures, 0);
     assert!(report.stats.failures <= report.stats.warnings);
+}
+
+#[tokio::test]
+async fn skipping_product_details_does_not_report_missing_calories() {
+    let report = run(&stub().await, BTreeSet::from([Dataset::Diary])).await;
+    assert_eq!(report.stats.warnings, 0);
+    assert_eq!(report.stats.entries, 1);
+    assert_eq!(report.stats.products, 0);
+}
+
+#[tokio::test]
+async fn activity_on_days_without_food_reaches_both_summaries() {
+    let server = MockServer::start().await;
+    for (route, response) in [
+        ("/v9/oauth/token", json!({"access_token":"token"})),
+        ("/v9/user/consumed-items/nutrients-daily", json!([])),
+        (
+            "/v9/user/exercises/summary-daily",
+            json!([{"date":DATE,"steps":1234,"energy":44}]),
+        ),
+        (
+            "/v9/user/exercises",
+            json!({"activity":{"steps":234},"training":[{"name":"swim"}]}),
+        ),
+    ] {
+        Mock::given(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .mount(&server)
+            .await;
+    }
+    let report = run(&server, BTreeSet::from([Dataset::Activity])).await;
+    assert_eq!(report.stats.warnings, 0);
+    assert_eq!(
+        table(&report, "daily_summary").rows[0][6..8],
+        [Cell::Int(1234), Cell::Int(44)]
+    );
+    assert_eq!(
+        table(&report, "daily_activity").rows[0][1..3],
+        [Cell::Int(1234), Cell::Int(44)]
+    );
+    assert_eq!(table(&report, "exercises").rows.len(), 1);
 }
