@@ -19,8 +19,8 @@ recipe_instructions,0,recipe_id;step;text
 settings,1,setting;value
 subscriptions,0,start;end;type;status;gateway;base_plan_id;last_status_change_at
 fasting_history,0,session;key;start;end
-fasting_periods,0,session;period;start_day;start_time;end_day;end_time
-fasting_patches,0,session;period;start;end
+fasting_periods,0,session;slot;start_day;start_time;end_day;end_time
+fasting_patches,0,session;occurrence;start;end
 date,logged_at,meal,entry_id,source_id,product,producer,type,amount,serving,serving_quantity,ai_generated,energy_kcal,carbs_g,protein_g,fat_g,iron_mg
 2026-05-01,2026-05-01 12:00:00,lunch,entry-1,prod-1,Oats,Acme,product,100,portion,1,,250,10,5,2,3.4
 date,energy_kcal,energy_goal_kcal,carbs_g,protein_g,fat_g,steps,activity_energy_kcal,water_ml,iron_mg
@@ -45,6 +45,6 @@ setting,value
 dietary_restriction,
 start,end,type,status,gateway,base_plan_id,last_status_change_at
 session,key,start,end
-session,period,start_day,start_time,end_day,end_time
-session,period,start,end
+session,slot,start_day,start_time,end_day,end_time
+session,occurrence,start,end
 phase,endpoint,key,kind,status,message

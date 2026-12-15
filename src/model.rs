@@ -229,6 +229,28 @@ pub struct ConsumedItems {
     pub recipe_portions: Vec<RecipePortion>,
     #[serde(default)]
     pub simple_products: Vec<SimpleProduct>,
+    /// Any other collection the day carries.
+    ///
+    /// A fourth kind of diary entry would otherwise vanish without trace, and
+    /// would surface only as reconciliation noise indistinguishable from the
+    /// edited-product case that is expected and unfixable. `SimpleProduct`
+    /// already keeps its unknowns for exactly this reason; this is the same
+    /// idea one level up.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl ConsumedItems {
+    /// Names of unmodelled collections that actually contain something.
+    ///
+    /// An empty array is not worth reporting: YAZIO sends several, and a key
+    /// that is always empty tells nobody anything.
+    pub fn unknown_collections(&self) -> impl Iterator<Item = &str> {
+        self.extra.iter().filter_map(|(key, value)| {
+            matches!(value, serde_json::Value::Array(items) if !items.is_empty())
+                .then_some(key.as_str())
+        })
+    }
 }
 
 #[derive(Deserialize)]

@@ -106,12 +106,12 @@
     {
       "name": "fasting_periods",
       "rows": 0,
-      "columns": "session;period;start_day;start_time;end_day;end_time"
+      "columns": "session;slot;start_day;start_time;end_day;end_time"
     },
     {
       "name": "fasting_patches",
       "rows": 0,
-      "columns": "session;period;start;end"
+      "columns": "session;occurrence;start;end"
     }
   ],
   "nutrition_log": [

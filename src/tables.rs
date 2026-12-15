@@ -394,20 +394,36 @@ pub fn subscriptions(records: &[Subscription]) -> Table {
 
 /// Fasting history nests two arrays per session, so it becomes three tables
 /// joined on a synthetic `session` index — the API gives the sessions no id.
+///
+/// The three are not the same kind of thing, which the column names now say:
+///
+///  * `fasting_history` — one row per session, with real start and end stamps.
+///  * `fasting_periods` — the session's repeating TEMPLATE. `start_day` and
+///    `end_day` are offsets within the cycle (0, 1, 2 …), not dates, and
+///    `slot` numbers the boundary within one cycle.
+///  * `fasting_patches` — the actual fasts, with real timestamps. `occurrence`
+///    counts repetitions of the template from the session start, so it ranges
+///    far beyond the number of slots: a 7-slot template running for 87 days
+///    produces occurrences up to 87.
+///
+/// `slot` and `occurrence` were both called `period` until it became clear
+/// that 79% of patch rows on a real account carried a value out of range for
+/// the template — the shared name invited a join that does not hold.
 pub fn fasting(sessions: &[FastingSession]) -> (Table, Table, Table) {
     let mut history = TableBuilder::new("fasting_history", ["session", "key", "start", "end"]);
     let mut periods = TableBuilder::new(
         "fasting_periods",
         [
             "session",
-            "period",
+            "slot",
             "start_day",
             "start_time",
             "end_day",
             "end_time",
         ],
     );
-    let mut patches = TableBuilder::new("fasting_patches", ["session", "period", "start", "end"]);
+    let mut patches =
+        TableBuilder::new("fasting_patches", ["session", "occurrence", "start", "end"]);
 
     for (index, session) in sessions.iter().enumerate() {
         let id = index + 1;

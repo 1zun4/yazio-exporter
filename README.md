@@ -45,7 +45,7 @@ With no dates, it exports from your registration date up to today.
       --include <DATASETS>   export only these [default: all]
       --exclude <DATASETS>   skip these
       --redact               blank identifying profile fields
-      --strict               exit non-zero if any request failed
+      --strict               exit non-zero if any request failed (not for data notes)
       --all-days             fetch every day, not just days YAZIO reports
 ```
 
@@ -98,7 +98,7 @@ reason: a product's name, category and 40-odd nutrients are written once in
 | `daily_activity` | day | steps, distance, duration, active energy |
 | `exercises` | workout | logged training sessions |
 | `weight` | weigh-in | |
-| `body_values` | measurement | body fat, muscle ratio, waist, hip, chest |
+| `body_values` | measurement | empty, only weight is available |
 | `feelings` | day | the daily note and mood tags |
 | `streak` | day | which meals were logged |
 | `products` | food | nutrients **per one base unit** — see below |
@@ -107,8 +107,10 @@ reason: a product's name, category and 40-odd nutrients are written once in
 | `recipe_ingredients` | recipe × ingredient | |
 | `recipe_instructions` | recipe × step | |
 | `settings`, `profile`, `subscriptions` | | account-level |
-| `fasting_history`, `fasting_periods`, `fasting_patches` | | |
-| `warnings` | failed request | empty on a clean run |
+| `fasting_history` | fasting session | start and end |
+| `fasting_periods` | template slot | `slot` indexes the repeating schedule |
+| `fasting_patches` | occurrence | `occurrence` counts repetitions, independent of `slot` |
+| `warnings` | failed request or data note | only failures affect `--strict` |
 
 ### Nutrients
 

@@ -72,6 +72,21 @@ impl Warnings {
         });
     }
 
+    /// Warnings about a request that did not succeed.
+    ///
+    /// Distinct from the total, because [`WarningKind::Data`] warnings are
+    /// observations about the data rather than failures. Reconciliation flags
+    /// roughly 1% of days on a multi-year account by design - YAZIO stores a
+    /// day's totals as they were when logged, while this recomputes from the
+    /// food database as it stands today - so counting those as failures makes
+    /// `--strict` fire on every healthy export.
+    pub fn failures(&self) -> usize {
+        self.0
+            .iter()
+            .filter(|w| w.kind != WarningKind::Data)
+            .count()
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
