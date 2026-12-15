@@ -30,6 +30,7 @@ path = "src/tests/contract.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
+console = { version = "0.15", default-features = false }
 csv = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 indicatif = "0.17"

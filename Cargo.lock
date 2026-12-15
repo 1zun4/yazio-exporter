@@ -1876,6 +1876,7 @@ name = "yazio-exporter"
 version = "0.3.0"
 dependencies = [
  "clap",
+ "console",
  "csv",
  "futures-util",
  "indicatif",
