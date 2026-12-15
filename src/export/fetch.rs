@@ -4,8 +4,12 @@
 //! used to mean a silently empty day and exit code 0. Every failure now lands
 //! in a [`Warning`], which becomes a table in the output and a line on stderr.
 
-use crate::error::Error;
+use super::Progress;
+use crate::error::{Error, Result};
 use crate::table::{Cell, Table, TableBuilder};
+use futures_util::stream::{self, StreamExt};
+use std::collections::HashMap;
+use std::future::Future;
 use strum::IntoStaticStr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, IntoStaticStr)]
@@ -35,6 +39,19 @@ pub struct Warning {
 pub struct Warnings(Vec<Warning>);
 
 impl Warnings {
+    /// Runs a request, recording a failure and yielding the fallback rather than
+    /// aborting the whole export for one endpoint.
+    pub(super) async fn account<T: Default>(
+        &mut self,
+        key: &str,
+        task: impl Future<Output = Result<T>>,
+    ) -> T {
+        task.await.unwrap_or_else(|error| {
+            self.record("Account", key, &error);
+            T::default()
+        })
+    }
+
     pub fn record(&mut self, phase: &'static str, key: &str, error: &Error) {
         let (kind, status, endpoint) = match error {
             Error::Api { endpoint, status } => (WarningKind::Http, Some(*status), *endpoint),
@@ -122,6 +139,50 @@ pub fn tables_table(tables: &[Table]) -> Table {
         ]);
     }
     builder.finish()
+}
+
+pub(super) struct Batch<'a, P> {
+    pub concurrency: usize,
+    pub progress: &'a mut P,
+    pub warnings: &'a mut Warnings,
+}
+
+impl<P: FnMut(Progress)> Batch<'_, P> {
+    pub async fn fetch<'k, T, Fut: Future<Output = Result<T>>>(
+        &mut self,
+        keys: &'k [String],
+        phase: &'static str,
+        request: impl Fn(&'k str) -> Fut,
+    ) -> HashMap<String, T> {
+        let total = keys.len();
+        (self.progress)(Progress {
+            phase,
+            done: 0,
+            total,
+        });
+        let mut stream = stream::iter(keys)
+            .map(|key| {
+                let response = request(key);
+                async move { (key, response.await) }
+            })
+            .buffer_unordered(self.concurrency.max(1))
+            .enumerate();
+        let mut out = HashMap::with_capacity(total);
+        while let Some((index, (key, result))) = stream.next().await {
+            (self.progress)(Progress {
+                phase,
+                done: index + 1,
+                total,
+            });
+            match result {
+                Ok(value) => {
+                    out.insert(key.clone(), value);
+                }
+                Err(error) => self.warnings.record(phase, key, &error),
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
